@@ -1,9 +1,14 @@
 set(NATIVEDNS_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
-file(MAKE_DIRECTORY "${NATIVEDNS_GENERATED_DIR}")
+file(MAKE_DIRECTORY "${NATIVEDNS_GENERATED_DIR}/nativedns")
 
 configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/src/version.hpp.in"
   "${NATIVEDNS_GENERATED_DIR}/version.hpp"
+  @ONLY
+)
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/include/nativedns/build_identity.hpp.in"
+  "${NATIVEDNS_GENERATED_DIR}/nativedns/build_identity.hpp"
   @ONLY
 )
 
@@ -61,8 +66,7 @@ endif()
 add_library(NativeDNS.Core.Objects OBJECT ${NATIVEDNS_CORE_COMMON_SOURCES} ${NATIVEDNS_CORE_PLATFORM_SOURCES})
 target_include_directories(
   NativeDNS.Core.Objects
-  PUBLIC include
-  PRIVATE "${NATIVEDNS_GENERATED_DIR}"
+  PUBLIC include "${NATIVEDNS_GENERATED_DIR}"
 )
 target_link_libraries(NativeDNS.Core.Objects PRIVATE CURL::libcurl Sodium::sodium)
 if(WIN32)
@@ -81,7 +85,7 @@ endif()
 
 add_library(NativeDNS.Core.Internal STATIC $<TARGET_OBJECTS:NativeDNS.Core.Objects>)
 foreach(target NativeDNS.Core NativeDNS.Core.Internal)
-  target_include_directories(${target} PUBLIC include)
+  target_include_directories(${target} PUBLIC include "${NATIVEDNS_GENERATED_DIR}")
   target_link_libraries(${target} PUBLIC CURL::libcurl Sodium::sodium)
   if(WIN32)
     target_link_libraries(${target} PUBLIC ole32 oleaut32 uuid taskschd advapi32 shell32 ws2_32 normaliz iphlpapi fwpuclnt)

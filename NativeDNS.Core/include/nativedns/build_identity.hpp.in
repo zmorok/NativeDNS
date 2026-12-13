@@ -1,0 +1,22 @@
+#pragma once
+
+namespace nd::build {
+
+inline constexpr bool is_dev = @NATIVEDNS_DEV_BUILD_BOOL@;
+inline constexpr char app_name[] = "@NATIVEDNS_APP_NAME@";
+inline constexpr char app_dir_name[] = "@NATIVEDNS_APP_DIR_NAME@";
+inline constexpr char gui_exe_name[] = "@NATIVEDNS_GUI_OUTPUT_NAME@.exe";
+inline constexpr char service_exe_name[] = "@NATIVEDNS_SERVICE_OUTPUT_NAME@.exe";
+inline constexpr char service_name[] = "@NATIVEDNS_SERVICE_NAME@";
+inline constexpr char service_display_name[] = "@NATIVEDNS_SERVICE_DISPLAY_NAME@";
+inline constexpr char core_instance_name[] = "@NATIVEDNS_IPC_PREFIX@.CoreHost.Instance.v1";
+inline constexpr char pipe_name_win[] = R"(\\.\pipe\@NATIVEDNS_IPC_PREFIX@.Core.v1)";
+inline constexpr char log_pipe_name_win[] = R"(\\.\pipe\@NATIVEDNS_IPC_PREFIX@.Core.Logs.v1)";
+inline constexpr char shutdown_pipe_name_win[] = R"(\\.\pipe\@NATIVEDNS_IPC_PREFIX@.Core.Shutdown.v1)";
+inline constexpr char config_prefix[] = "@NATIVEDNS_CONFIG_PREFIX@";
+inline constexpr char config_filename[] = "@NATIVEDNS_CONFIG_PREFIX@@PROJECT_VERSION@.xml";
+inline constexpr char qt_org_name[] = "@NATIVEDNS_QT_ORG_NAME@";
+inline constexpr char qt_app_name[] = "@NATIVEDNS_QT_APP_NAME@";
+inline constexpr char run_registry_value[] = "@NATIVEDNS_RUN_REG_VALUE@";
+
+} // namespace nd::build

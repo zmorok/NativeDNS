@@ -1,6 +1,7 @@
 #include "platform_launcher.hpp"
 #include <windows.h>
 #include <shellapi.h>
+#include <nativedns/build_identity.hpp>
 #include <nativedns/platform.hpp>
 #include <QFileInfo>
 
@@ -54,15 +55,26 @@ bool launchNativeDnsCore(const QString& executable,
     const auto root = nd::platform::application_root_directory();
     const auto fileName = QFileInfo(executable).fileName();
     std::error_code ec;
+    const QString guiExeName = QString::fromLatin1(nd::build::gui_exe_name);
+    const QString serviceExeName = QString::fromLatin1(nd::build::service_exe_name);
+    const bool dedicated =
+        (fileName.compare(serviceExeName, Qt::CaseInsensitive) == 0 ||
+         fileName.compare("NativeDNS.CoreHost.exe", Qt::CaseInsensitive) == 0) &&
+        std::filesystem::is_regular_file(executable.toStdWString(), ec) &&
+        std::filesystem::is_regular_file(root / L"bin" / L"NativeDNS.CoreHost.dll", ec);
     const bool unified =
-        fileName.compare("NativeDNS.exe", Qt::CaseInsensitive) == 0 &&
+        fileName.compare(guiExeName, Qt::CaseInsensitive) == 0 &&
         std::filesystem::is_regular_file(root / L"bin" / L"NativeDNS.CoreHost.dll", ec);
     const bool legacyStructured =
+        !dedicated &&
         fileName.compare("NativeDNS.CoreHost.exe", Qt::CaseInsensitive) == 0 &&
         std::filesystem::is_regular_file(root / L"NativeDNS.exe", ec) &&
         std::filesystem::is_directory(root / L"app" / L"lib", ec);
-    if (unified || legacyStructured) {
-        program = QString::fromStdWString((root / L"NativeDNS.exe").wstring());
+    if (dedicated) {
+        if (!effectiveArguments.contains("--quiet"))
+            effectiveArguments.append("--quiet");
+    } else if (unified || legacyStructured) {
+        program = QString::fromStdWString(nd::platform::gui_entrypoint().wstring());
         if (effectiveArguments.isEmpty() || effectiveArguments.first() != "--core-host")
             effectiveArguments.prepend("--core-host");
         if (!effectiveArguments.contains("--quiet"))
@@ -99,15 +111,26 @@ bool runNativeDnsHelper(const QString& executable,
     const auto root = nd::platform::application_root_directory();
     const auto fileName = QFileInfo(executable).fileName();
     std::error_code ec;
+    const QString guiExeName = QString::fromLatin1(nd::build::gui_exe_name);
+    const QString serviceExeName = QString::fromLatin1(nd::build::service_exe_name);
+    const bool dedicated =
+        (fileName.compare(serviceExeName, Qt::CaseInsensitive) == 0 ||
+         fileName.compare("NativeDNS.CoreHost.exe", Qt::CaseInsensitive) == 0) &&
+        std::filesystem::is_regular_file(executable.toStdWString(), ec) &&
+        std::filesystem::is_regular_file(root / L"bin" / L"NativeDNS.CoreHost.dll", ec);
     const bool unified =
-        fileName.compare("NativeDNS.exe", Qt::CaseInsensitive) == 0 &&
+        fileName.compare(guiExeName, Qt::CaseInsensitive) == 0 &&
         std::filesystem::is_regular_file(root / L"bin" / L"NativeDNS.CoreHost.dll", ec);
     const bool legacyStructured =
+        !dedicated &&
         fileName.compare("NativeDNS.CoreHost.exe", Qt::CaseInsensitive) == 0 &&
         std::filesystem::is_regular_file(root / L"NativeDNS.exe", ec) &&
         std::filesystem::is_directory(root / L"app" / L"lib", ec);
-    if (unified || legacyStructured) {
-        program = QString::fromStdWString((root / L"NativeDNS.exe").wstring());
+    if (dedicated) {
+        if (!effectiveArguments.contains("--quiet"))
+            effectiveArguments.append("--quiet");
+    } else if (unified || legacyStructured) {
+        program = QString::fromStdWString(nd::platform::gui_entrypoint().wstring());
         if (effectiveArguments.isEmpty() || effectiveArguments.first() != "--core-host")
             effectiveArguments.prepend("--core-host");
         if (!effectiveArguments.contains("--quiet"))

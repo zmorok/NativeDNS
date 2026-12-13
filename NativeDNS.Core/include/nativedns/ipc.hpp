@@ -1,4 +1,5 @@
 #pragma once
+#include <nativedns/build_identity.hpp>
 #include <nativedns/config.hpp>
 #include <nativedns/platform.hpp>
 #include <atomic>
@@ -8,7 +9,7 @@
 #include <condition_variable>
 
 namespace nd {
-inline constexpr const char* core_instance_name = "NativeDNS.CoreHost.Instance.v1";
+inline constexpr const char* core_instance_name = nd::build::core_instance_name;
 enum class IpcOperation : uint16_t {
     ping = 1,
     status = 2,
@@ -62,12 +63,15 @@ IpcResponse pipe_request(const std::string& name,
                          const std::string& payload = {},
                          uint32_t timeout_ms = 3000);
 #ifdef _WIN32
-inline constexpr const char* core_pipe_name = R"(\\.\pipe\NativeDNS.Core.v1)";
-inline constexpr const char* core_log_pipe_name = R"(\\.\pipe\NativeDNS.Core.Logs.v1)";
-inline constexpr const char* core_shutdown_pipe_name = R"(\\.\pipe\NativeDNS.Core.Shutdown.v1)";
+inline constexpr const char* core_pipe_name = nd::build::pipe_name_win;
+inline constexpr const char* core_log_pipe_name = nd::build::log_pipe_name_win;
+inline constexpr const char* core_shutdown_pipe_name = nd::build::shutdown_pipe_name_win;
 #else
-inline constexpr const char* core_pipe_name = "/tmp/nativedns-core-v1.sock";
-inline constexpr const char* core_log_pipe_name = "/tmp/nativedns-core-logs-v1.sock";
-inline constexpr const char* core_shutdown_pipe_name = "/tmp/nativedns-core-shutdown-v1.sock";
+inline constexpr const char* core_pipe_name =
+    nd::build::is_dev ? "/tmp/nativedns-dev-core-v1.sock" : "/tmp/nativedns-core-v1.sock";
+inline constexpr const char* core_log_pipe_name =
+    nd::build::is_dev ? "/tmp/nativedns-dev-core-logs-v1.sock" : "/tmp/nativedns-core-logs-v1.sock";
+inline constexpr const char* core_shutdown_pipe_name =
+    nd::build::is_dev ? "/tmp/nativedns-dev-core-shutdown-v1.sock" : "/tmp/nativedns-core-shutdown-v1.sock";
 #endif
 } // namespace nd

@@ -75,6 +75,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         if (!length || length >= std::size(path))
             throw std::runtime_error("Cannot locate NativeDNS executable");
         const std::filesystem::path exe_path(path, path + length);
+#ifdef NATIVEDNS_SERVICE_LAUNCHER
+        const auto bin_dir = exe_path.parent_path();
+        const std::wstring module_name = L"NativeDNS.CoreHost.dll";
+        const char* entry_symbol = "nativedns_run_core_host";
+        if (!args.empty() && args.front() == L"--core-host")
+            args.erase(args.begin());
+#else
         const auto root = exe_path.parent_path();
         const auto bin_dir = root / L"bin";
 
@@ -98,6 +105,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             entry_symbol = "nativedns_run_diagnostics";
             collect = true;
         }
+#endif
 
         const auto module_path = bin_dir / module_name;
         if (!std::filesystem::is_regular_file(module_path) ||
@@ -108,11 +116,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return 3;
         }
 
+#ifndef NATIVEDNS_SERVICE_LAUNCHER
         if (cli) {
             const auto output = GetStdHandle(STD_OUTPUT_HANDLE);
             if (!output || output == INVALID_HANDLE_VALUE)
                 (void)AttachConsole(ATTACH_PARENT_PROCESS);
         }
+#endif
 
         if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR |
                                       LOAD_LIBRARY_SEARCH_SYSTEM32 |
@@ -151,6 +161,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         c_argv.push_back(nullptr);
 
         const int code = entry(static_cast<int>(utf8_storage.size()), c_argv.data());
+#ifndef NATIVEDNS_SERVICE_LAUNCHER
         if (collect && !quiet) {
             MessageBoxW(
                 nullptr,
@@ -160,6 +171,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
                 MB_OK | MB_SETFOREGROUND | MB_TOPMOST |
                     (code ? MB_ICONERROR : MB_ICONINFORMATION));
         }
+#endif
         return code;
     } catch (const std::exception& error) {
         const std::string text = error.what();

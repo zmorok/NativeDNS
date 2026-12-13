@@ -26,6 +26,24 @@
 			}
 		},
 		{
+			"name": "windows-dev-debug",
+			"inherits": "windows-base",
+			"cacheVariables": {
+				"CMAKE_INSTALL_PREFIX": "${sourceDir}/out/windows/dev-debug",
+				"NATIVEDNS_BUILD_GUI": "ON",
+				"NATIVEDNS_DEV_BUILD": "ON"
+			}
+		},
+		{
+			"name": "windows-dev-release",
+			"inherits": "windows-base",
+			"cacheVariables": {
+				"CMAKE_INSTALL_PREFIX": "${sourceDir}/out/windows/dev-release",
+				"NATIVEDNS_BUILD_GUI": "ON",
+				"NATIVEDNS_DEV_BUILD": "ON"
+			}
+		},
+		{
 			"name": "linux-debug",
 			"generator": "Ninja",
 			"binaryDir": "${sourceDir}/build/linux/debug",
@@ -76,6 +94,16 @@
 			"configuration": "Release"
 		},
 		{
+			"name": "windows-dev-debug",
+			"configurePreset": "windows-dev-debug",
+			"configuration": "Debug"
+		},
+		{
+			"name": "windows-dev-release",
+			"configurePreset": "windows-dev-release",
+			"configuration": "Release"
+		},
+		{
 			"name": "linux-debug",
 			"configurePreset": "linux-debug"
 		},
@@ -104,6 +132,22 @@
 		{
 			"name": "windows-release",
 			"configurePreset": "windows-release",
+			"configuration": "Release",
+			"output": {
+				"outputOnFailure": true
+			}
+		},
+		{
+			"name": "windows-dev-debug",
+			"configurePreset": "windows-dev-debug",
+			"configuration": "Debug",
+			"output": {
+				"outputOnFailure": true
+			}
+		},
+		{
+			"name": "windows-dev-release",
+			"configurePreset": "windows-dev-release",
 			"configuration": "Release",
 			"output": {
 				"outputOnFailure": true

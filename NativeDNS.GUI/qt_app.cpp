@@ -9,6 +9,7 @@
 #include "window_activation.hpp"
 #include "ui_preferences.hpp"
 #include <nativedns/autostart.hpp>
+#include <nativedns/build_identity.hpp>
 #include <nativedns/dns.hpp>
 #include <nativedns/dnscrypt.hpp>
 #include <nativedns/ipc.hpp>
@@ -2768,7 +2769,7 @@ NativeDnsWindow::NativeDnsWindow(bool background, bool diagnostic_logging)
             if (hasSystemTray()) {
                 pendingTrayAction_ = PendingTrayAction::open_update;
                 tray_->showMessage(
-                    QStringLiteral("NativeDNS"),
+                    QString::fromLatin1(nd::build::app_name),
                     uiText("A new NativeDNS version (%1) is available.").arg(version),
                     QSystemTrayIcon::Information,
                     6000);
@@ -2861,7 +2862,8 @@ bool NativeDnsWindow::hasSystemTray() const {
 }
 
 void NativeDnsWindow::buildUi() {
-    setWindowTitle("NativeDNS " + QCoreApplication::applicationVersion());
+    setWindowTitle(QString::fromLatin1(nd::build::app_name) + " " +
+                   QCoreApplication::applicationVersion());
     setWindowIcon(QApplication::windowIcon());
     resize(900, 560);
     setMinimumSize(680, 420);
@@ -3150,7 +3152,7 @@ void NativeDnsWindow::buildUi() {
     if (trayIcon.isNull())
         trayIcon = style()->standardIcon(QStyle::SP_ComputerIcon);
     tray_ = new QSystemTrayIcon(trayIcon, this);
-    tray_->setToolTip("NativeDNS");
+    tray_->setToolTip(QString::fromLatin1(nd::build::app_name));
     auto* trayMenu = new QMenu(this);
     auto* open = addAction(trayMenu, "Open NativeDNS");
     QFont openFont = open->font();
@@ -4093,7 +4095,7 @@ void NativeDnsWindow::showCoreControlFailure(const QString& details) {
     if (!isVisible() && hasSystemTray()) {
         pendingCoreFailureDetails_ = details;
         pendingTrayAction_ = PendingTrayAction::open_core_error;
-        tray_->showMessage(QStringLiteral("NativeDNS"),
+        tray_->showMessage(QString::fromLatin1(nd::build::app_name),
                            uiText("Connection to CoreHost was lost."),
                            QSystemTrayIcon::Warning,
                            8000);

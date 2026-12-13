@@ -1,4 +1,5 @@
 #include <nativedns/platform.hpp>
+#include <nativedns/build_identity.hpp>
 #include <nativedns/detail/cancellation.hpp>
 #include <nativedns/config.hpp>
 #include <nativedns/network.hpp>
@@ -257,24 +258,40 @@ std::filesystem::path executable_path() {
 }
 std::filesystem::path application_root_directory() {
     const auto binary = executable_path().parent_path();
-    if (binary.filename() == L"bin" && binary.parent_path().filename() == L"app")
-        return binary.parent_path().parent_path();
+    if (binary.filename() == L"bin") {
+        if (binary.parent_path().filename() == L"app")
+            return binary.parent_path().parent_path();
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(
+                binary.parent_path() / nd::widen(nd::build::gui_exe_name), ec) ||
+            std::filesystem::is_regular_file(binary / L"NativeDNS.CoreHost.dll", ec))
+            return binary.parent_path();
+    }
     return binary;
 }
 std::filesystem::path application_binary_directory() {
-    const auto binary = executable_path().parent_path();
+    const auto root = application_root_directory();
     std::error_code ec;
-    if (std::filesystem::is_directory(binary / L"bin", ec))
-        return binary / L"bin";
-    return binary;
+    if (std::filesystem::is_directory(root / L"bin", ec))
+        return root / L"bin";
+    return executable_path().parent_path();
 }
-std::filesystem::path gui_entrypoint() { return application_root_directory() / L"NativeDNS.exe"; }
+std::filesystem::path gui_entrypoint() {
+    return application_root_directory() / nd::widen(nd::build::gui_exe_name);
+}
 std::filesystem::path core_host_executable() {
     const auto root = application_root_directory();
     std::error_code ec;
-    if (std::filesystem::is_regular_file(root / L"NativeDNS.exe", ec) &&
+    const auto service_exe = root / L"bin" / nd::widen(nd::build::service_exe_name);
+    if (std::filesystem::is_regular_file(service_exe, ec))
+        return service_exe;
+    const auto dedicated = root / L"bin" / L"NativeDNS.CoreHost.exe";
+    if (std::filesystem::is_regular_file(dedicated, ec))
+        return dedicated;
+    const auto gui_exe = root / nd::widen(nd::build::gui_exe_name);
+    if (std::filesystem::is_regular_file(gui_exe, ec) &&
         std::filesystem::is_regular_file(root / L"bin" / L"NativeDNS.CoreHost.dll", ec))
-        return root / L"NativeDNS.exe";
+        return gui_exe;
     return application_binary_directory() / L"NativeDNS.CoreHost.exe";
 }
 std::filesystem::path windivert_directory() {

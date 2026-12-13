@@ -3,6 +3,7 @@
 #include "single_instance.hpp"
 #include "window_activation.hpp"
 #include "ui_preferences.hpp"
+#include <nativedns/build_identity.hpp>
 #include <nativedns/logger.hpp>
 #include <nativedns/platform.hpp>
 
@@ -76,9 +77,9 @@ int run_gui_main(int argc, char** argv) {
     std::jthread exitDeadline;
     QApplication app(argc, argv);
     installWindowActivation(app);
-    app.setApplicationName("NativeDNS");
+    app.setApplicationName(QString::fromLatin1(nd::build::qt_app_name));
     app.setApplicationVersion(QStringLiteral(NATIVEDNS_VERSION));
-    app.setOrganizationName("NativeDNS");
+    app.setOrganizationName(QString::fromLatin1(nd::build::qt_org_name));
     app.setQuitOnLastWindowClosed(false);
     QSettings settings;
     setUiLanguage(settings.value("ui/language", "en").toString() == "ru" ? UiLanguage::russian
