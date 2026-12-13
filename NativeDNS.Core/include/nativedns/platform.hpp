@@ -59,6 +59,8 @@ std::filesystem::path core_host_executable();
 std::filesystem::path windivert_directory();
 void initialize_application_paths();
 std::filesystem::path user_config_directory();
+std::filesystem::path config_directory();
+std::filesystem::path default_config_path();
 bool is_elevated();
 // Windows can release interception handles by exiting after stuck cleanup.
 // Linux must finish nftables cleanup and currently has no forced-exit fallback.

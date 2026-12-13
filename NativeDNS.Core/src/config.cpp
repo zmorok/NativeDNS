@@ -1,11 +1,13 @@
 #include <nativedns/config.hpp>
 #include <nativedns/platform.hpp>
+#include <algorithm>
 #include <charconv>
 #include <fstream>
 #include <set>
 #include <sstream>
 #include <random>
 #include <cctype>
+#include <tuple>
 
 namespace nd {
 namespace {
@@ -873,5 +875,101 @@ std::filesystem::path save_config_replacing_corrupt(const Config& config,
         throw;
     }
     return archived;
+}
+
+namespace {
+struct VersionedConfigCandidate {
+    uint64_t major = 0;
+    uint64_t minor = 0;
+    uint64_t patch = 0;
+    std::filesystem::path path;
+};
+
+bool parse_version_segment(std::string_view text, uint64_t& value) {
+    if (text.empty())
+        return false;
+    for (const char ch : text) {
+        if (ch < '0' || ch > '9')
+            return false;
+    }
+    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    return ec == std::errc{} && ptr == text.data() + text.size();
+}
+
+std::optional<VersionedConfigCandidate> parse_versioned_config_filename(
+    const std::string& filename,
+    const std::string& prefix,
+    const std::filesystem::path& path) {
+    constexpr std::string_view suffix = ".xml";
+    if (filename.size() <= prefix.size() + suffix.size())
+        return std::nullopt;
+    if (!filename.starts_with(prefix) || !filename.ends_with(suffix))
+        return std::nullopt;
+    const std::string_view middle(
+        filename.data() + prefix.size(),
+        filename.size() - prefix.size() - suffix.size());
+    const size_t dot1 = middle.find('.');
+    if (dot1 == std::string_view::npos)
+        return std::nullopt;
+    const size_t dot2 = middle.find('.', dot1 + 1);
+    if (dot2 == std::string_view::npos || middle.find('.', dot2 + 1) != std::string_view::npos)
+        return std::nullopt;
+    VersionedConfigCandidate candidate;
+    if (!parse_version_segment(middle.substr(0, dot1), candidate.major) ||
+        !parse_version_segment(middle.substr(dot1 + 1, dot2 - dot1 - 1), candidate.minor) ||
+        !parse_version_segment(middle.substr(dot2 + 1), candidate.patch))
+        return std::nullopt;
+    candidate.path = path;
+    return candidate;
+}
+} // namespace
+
+ConfigMigrationResult migrate_config_if_needed(const std::filesystem::path& target_path,
+                                               const std::filesystem::path& config_dir,
+                                               const std::string& filename_prefix,
+                                               const std::filesystem::path& legacy_user_dir) {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(target_path, ec))
+        return {};
+
+    std::vector<VersionedConfigCandidate> versioned;
+    if (!config_dir.empty() && std::filesystem::is_directory(config_dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(config_dir, ec)) {
+            if (!entry.is_regular_file(ec))
+                continue;
+            const auto name = platform::path_to_utf8(entry.path().filename());
+            if (auto parsed = parse_versioned_config_filename(name, filename_prefix, entry.path()))
+                versioned.push_back(std::move(*parsed));
+        }
+    }
+    std::sort(versioned.begin(), versioned.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.major, a.minor, a.patch) > std::tie(b.major, b.minor, b.patch);
+    });
+
+    std::vector<std::filesystem::path> candidates;
+    candidates.reserve(versioned.size() + 2);
+    for (const auto& item : versioned)
+        candidates.push_back(item.path);
+    if (!config_dir.empty())
+        candidates.push_back(config_dir / "NativeDNS.xml");
+    if (!legacy_user_dir.empty())
+        candidates.push_back(legacy_user_dir / "NativeDNS.xml");
+
+    const auto normalized_target = target_path.lexically_normal();
+    for (const auto& candidate : candidates) {
+        if (!std::filesystem::is_regular_file(candidate, ec))
+            continue;
+        if (candidate.lexically_normal() == normalized_target)
+            continue;
+        std::optional<Config> loaded;
+        try {
+            loaded = load_config(candidate);
+        } catch (...) {
+            continue;
+        }
+        save_config(*loaded, target_path);
+        return {true, candidate};
+    }
+    return {};
 }
 } // namespace nd

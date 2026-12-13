@@ -1,4 +1,5 @@
 #include <nativedns/host.hpp>
+#include <nativedns/build_identity.hpp>
 #include <nativedns/platform.hpp>
 #include <nativedns/autostart.hpp>
 #include <iostream>
@@ -55,6 +56,9 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
         bool diagnostic_logging = NATIVEDNS_DIAGNOSTIC_DEFAULT != 0;
         bool register_autostart = false;
         bool unregister_autostart = false;
+        bool migrate_config = false;
+        bool has_migrate_legacy_dir = false;
+        std::filesystem::path migrate_legacy_dir;
         nd::platform::ProcessIdentity force_target;
         uint16_t port = 0;
 
@@ -92,7 +96,13 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
                 unregister_autostart = true;
             else if (arg == "--gui-executable" && i + 1 < argc)
                 autostart_gui = nd::platform::path_from_utf8(argv[++i]);
-            else if (arg == "--help") {
+            else if (arg == "--migrate-config") {
+                migrate_config = true;
+                if (i + 1 < argc && !std::string_view(argv[i + 1]).starts_with("--")) {
+                    migrate_legacy_dir = nd::platform::path_from_utf8(argv[++i]);
+                    has_migrate_legacy_dir = true;
+                }
+            } else if (arg == "--help") {
                 usage();
                 return 0;
             } else {
@@ -126,6 +136,22 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
             nd::disable_autostart();
             return 0;
         }
+        if (migrate_config) {
+            const auto target =
+                config_path.empty() ? nd::platform::default_config_path() : config_path;
+            const auto legacy_dir = has_migrate_legacy_dir
+                                        ? migrate_legacy_dir
+                                        : (nd::build::is_dev ? std::filesystem::path{}
+                                                             : nd::platform::user_config_directory());
+            const auto migrated = nd::migrate_config_if_needed(
+                target, nd::platform::config_directory(), nd::build::config_prefix, legacy_dir);
+            if (migrated.migrated) {
+                std::cout << "Migrated configuration from "
+                          << nd::platform::path_to_utf8(migrated.source_path) << " to "
+                          << nd::platform::path_to_utf8(target) << '\n';
+            }
+            return 0;
+        }
 
         nd::platform::ProcessInstanceLock instanceLock(nd::core_instance_name,
                                                        nd::platform::InstanceScope::machine);
@@ -135,7 +161,18 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
         }
 
         if (config_path.empty()) {
-            config_path = nd::platform::user_config_directory() / "NativeDNS.xml";
+            config_path = nd::platform::default_config_path();
+            if (!std::filesystem::exists(config_path)) {
+                try {
+                    const auto legacy_dir = nd::build::is_dev ? std::filesystem::path{}
+                                                              : nd::platform::user_config_directory();
+                    (void)nd::migrate_config_if_needed(config_path,
+                                                       nd::platform::config_directory(),
+                                                       nd::build::config_prefix,
+                                                       legacy_dir);
+                } catch (...) {
+                }
+            }
             if (!std::filesystem::exists(config_path)) {
                 std::filesystem::create_directories(config_path.parent_path());
                 nd::save_config(nd::default_config(), config_path);

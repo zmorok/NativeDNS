@@ -292,6 +292,53 @@ int main() {
                   normalized.config.rules[1].is_default,
               "YogaDNS non-last Default rule moved to end");
         check(!normalized.warnings.empty(), "YogaDNS normalization emits warnings");
+        // Test versioned config migration (semver ordering, legacy NativeDNS.xml fallback, corrupt skip).
+        {
+            const auto mig_dir = directory / "migration";
+            const auto legacy_dir = directory / "legacy_user";
+            std::filesystem::create_directories(mig_dir);
+            std::filesystem::create_directories(legacy_dir);
+
+            auto cfg_legacy = config;
+            cfg_legacy.test_target = "legacy.example";
+            nd::save_config(cfg_legacy, legacy_dir / "NativeDNS.xml");
+
+            const auto target_from_legacy = mig_dir / "config-nativedns.0.5.0.xml";
+            const auto res1 = nd::migrate_config_if_needed(
+                target_from_legacy, mig_dir, "config-nativedns.", legacy_dir);
+            check(res1.migrated && res1.source_path == (legacy_dir / "NativeDNS.xml"),
+                  "Migrates legacy NativeDNS.xml when no versioned config exists");
+            check(nd::load_config(target_from_legacy).test_target == "legacy.example",
+                  "Migrated legacy config content matches");
+            check(std::filesystem::exists(legacy_dir / "NativeDNS.xml"),
+                  "Legacy config remains untouched as backup");
+
+            auto cfg_049 = config;
+            cfg_049.test_target = "v049.example";
+            nd::save_config(cfg_049, mig_dir / "config-nativedns.0.4.9.xml");
+            auto cfg_010 = config;
+            cfg_010.test_target = "v010.example";
+            nd::save_config(cfg_010, mig_dir / "config-nativedns.0.10.0.xml");
+            put(mig_dir / "config-nativedns.0.11.0.xml", "<corrupt");
+
+            const auto res_existing = nd::migrate_config_if_needed(
+                target_from_legacy, mig_dir, "config-nativedns.", legacy_dir);
+            check(!res_existing.migrated, "Existing target config is never overwritten");
+
+            const auto target_semver = mig_dir / "config-nativedns.0.12.0.xml";
+            const auto res2 = nd::migrate_config_if_needed(
+                target_semver, mig_dir, "config-nativedns.", legacy_dir);
+            check(res2.migrated &&
+                      res2.source_path == (mig_dir / "config-nativedns.0.10.0.xml"),
+                  "Skips corrupt candidate and picks highest valid semver config");
+            check(nd::load_config(target_semver).test_target == "v010.example",
+                  "Migrated semver config content matches");
+
+            std::error_code ec;
+            std::filesystem::remove_all(mig_dir, ec);
+            std::filesystem::remove_all(legacy_dir, ec);
+        }
+
         // Delete only individually named test-owned files; no recursive deletion.
         std::filesystem::remove(path);
         std::filesystem::remove(path.string() + ".bak");

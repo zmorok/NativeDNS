@@ -177,6 +177,12 @@ std::filesystem::path user_config_directory() {
         return std::filesystem::path(home) / ".config" / "nativedns";
     return executable_path().parent_path();
 }
+std::filesystem::path config_directory() {
+    return user_config_directory();
+}
+std::filesystem::path default_config_path() {
+    return config_directory() / "NativeDNS.xml";
+}
 bool is_elevated() {
     return geteuid() == 0;
 }

@@ -2816,7 +2816,7 @@ void NativeDnsWindow::ensureCoreStarted() {
     startCore(true);
 }
 std::filesystem::path NativeDnsWindow::configPath() const {
-    return nd::platform::user_config_directory() / "NativeDNS.xml";
+    return nd::platform::default_config_path();
 }
 
 void NativeDnsWindow::showAndActivate(const QString& reason) {
@@ -3434,6 +3434,12 @@ void NativeDnsWindow::retranslateUi() {
 void NativeDnsWindow::loadConfiguration() {
     const auto path = configPath();
     try {
+        if (!std::filesystem::exists(path)) {
+            const auto legacyDir =
+                nd::build::is_dev ? std::filesystem::path{} : nd::platform::user_config_directory();
+            (void)nd::migrate_config_if_needed(
+                path, nd::platform::config_directory(), nd::build::config_prefix, legacyDir);
+        }
         if (std::filesystem::exists(path))
             config_ = nd::load_config(path);
         else {
@@ -3725,7 +3731,10 @@ void NativeDnsWindow::importConfiguration() {
 }
 void NativeDnsWindow::exportConfiguration() {
     const auto file = QFileDialog::getSaveFileName(
-        this, uiText("Export Configuration"), "NativeDNS.xml", "XML (*.xml)");
+        this,
+        uiText("Export Configuration"),
+        QString::fromLatin1(nd::build::config_filename),
+        "XML (*.xml)");
     if (file.isEmpty())
         return;
     try {

@@ -1,5 +1,6 @@
 #include <nativedns/platform.hpp>
 #include <nativedns/build_identity.hpp>
+#include <nativedns/config.hpp>
 #include <nativedns/detail/cancellation.hpp>
 #include <nativedns/config.hpp>
 #include <nativedns/network.hpp>
@@ -328,6 +329,22 @@ std::filesystem::path user_config_directory() {
         }
     }
     return executable_path().parent_path();
+}
+std::filesystem::path config_directory() {
+    const DWORD required = GetEnvironmentVariableW(L"ProgramData", nullptr, 0);
+    if (required > 0) {
+        std::wstring program_data(required, L'\0');
+        const DWORD written =
+            GetEnvironmentVariableW(L"ProgramData", program_data.data(), required);
+        if (written > 0 && written < required) {
+            program_data.resize(written);
+            return std::filesystem::path(program_data) / nd::widen(nd::build::app_dir_name);
+        }
+    }
+    return std::filesystem::path(L"C:\\ProgramData") / nd::widen(nd::build::app_dir_name);
+}
+std::filesystem::path default_config_path() {
+    return config_directory() / nd::widen(nd::build::config_filename);
 }
 bool is_elevated() {
     HANDLE token = nullptr;

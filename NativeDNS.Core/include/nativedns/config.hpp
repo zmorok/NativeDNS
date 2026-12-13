@@ -70,6 +70,14 @@ void save_config(const Config& config, const std::filesystem::path& path);
 // then publishes config atomically. Returns the archived corrupt path if one was moved.
 std::filesystem::path save_config_replacing_corrupt(const Config& config,
                                                     const std::filesystem::path& path);
+struct ConfigMigrationResult {
+    bool migrated = false;
+    std::filesystem::path source_path;
+};
+ConfigMigrationResult migrate_config_if_needed(const std::filesystem::path& target_path,
+                                               const std::filesystem::path& config_dir,
+                                               const std::string& filename_prefix,
+                                               const std::filesystem::path& legacy_user_dir = {});
 std::string serialize_config(const Config& config);
 std::string protocol_name(Protocol protocol);
 std::string pool_type_name(PoolType type);

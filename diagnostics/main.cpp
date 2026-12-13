@@ -118,7 +118,7 @@ int run_diagnostics(int argc, char** argv) {
                 std::cout << "OS address=" << address << '\n';
             return 0;
         }
-        QString host, config = qPath(nd::platform::user_config_directory() / "NativeDNS.xml");
+        QString host, config = qPath(nd::platform::default_config_path());
         bool offline = false;
         for (int i = 0; i < args.size(); ++i) {
             if (args[i] == "--offline")
