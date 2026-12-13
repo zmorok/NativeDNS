@@ -36,7 +36,7 @@ void usage() {
               << "NativeDNSCoreHost --service [--config <file>] [--diagnostics]\n"
               << "NativeDNSCoreHost --install-service [--config <file>] | --uninstall-service\n"
               << "NativeDNSCoreHost --start-service | --stop-service | --service-status\n"
-              << "NativeDNSCoreHost --migrate-config [LEGACY_USER_DIR] | --cleanup-legacy-tasks\n"
+              << "NativeDNSCoreHost --migrate-config [LEGACY_USER_DIR] | --cleanup-legacy-tasks | --cleanup-legacy-portable\n"
               << "NativeDNSCoreHost --register-autostart <config> [--gui-executable <file>]\n"
               << "NativeDNSCoreHost --unregister-autostart\n";
 }
@@ -70,6 +70,7 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
         bool stop_service = false;
         bool service_status = false;
         bool cleanup_legacy_tasks = false;
+        bool cleanup_legacy_portable = false;
         std::filesystem::path migrate_legacy_dir;
         nd::platform::ProcessIdentity force_target;
         uint16_t port = 0;
@@ -128,6 +129,8 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
                 service_status = true;
             } else if (arg == "--cleanup-legacy-tasks") {
                 cleanup_legacy_tasks = true;
+            } else if (arg == "--cleanup-legacy-portable") {
+                cleanup_legacy_portable = true;
             } else if (arg == "--quiet") {
             } else if (arg == "--help") {
                 usage();
@@ -181,6 +184,15 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
         }
         if (cleanup_legacy_tasks) {
             nd::cleanup_legacy_scheduled_tasks();
+            return 0;
+        }
+        if (cleanup_legacy_portable) {
+            const auto summary =
+                nd::cleanup_legacy_portable_installations(nd::platform::application_root_directory());
+            std::cout << "stopped=" << summary.stopped_processes
+                      << " removed_dirs=" << summary.removed_directories
+                      << " cleaned_mixed=" << summary.cleaned_mixed_directories
+                      << " removed_tasks=" << (summary.removed_tasks ? 1 : 0) << '\n';
             return 0;
         }
         if (service_status) {

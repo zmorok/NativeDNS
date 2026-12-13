@@ -93,8 +93,8 @@ Name: "{autodesktop}\{#AppNameValue}"; Filename: "{app}\{#GuiExe}"; WorkingDir: 
 #if IsDevBuild
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--migrate-config --quiet"; Flags: runhidden waituntilterminated
 #else
+Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--cleanup-legacy-portable --quiet"; Flags: runhidden waituntilterminated
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--migrate-config ""{localappdata}\NativeDNS"" --quiet"; Flags: runhidden waituntilterminated
-Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--cleanup-legacy-tasks --quiet"; Flags: runhidden waituntilterminated
 #endif
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--install-service --quiet"; Flags: runhidden waituntilterminated
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--start-service --quiet"; Flags: runhidden waituntilterminated

@@ -96,4 +96,13 @@ bool start_autostart_core(const std::filesystem::path&, const std::filesystem::p
 
 void cleanup_legacy_scheduled_tasks() {
 }
+
+LegacyPortableRemovalOutcome remove_legacy_portable_directory(const std::filesystem::path&,
+                                                              const std::filesystem::path&) {
+    return LegacyPortableRemovalOutcome::skipped;
+}
+
+LegacyPortableCleanupResult cleanup_legacy_portable_installations(const std::filesystem::path&) {
+    return {};
+}
 } // namespace nd

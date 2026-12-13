@@ -1,3 +1,4 @@
+#include <nativedns/autostart.hpp>
 #include <nativedns/config.hpp>
 #include <nativedns/platform.hpp>
 #include <fstream>
@@ -338,6 +339,102 @@ int main() {
             std::filesystem::remove_all(mig_dir, ec);
             std::filesystem::remove_all(legacy_dir, ec);
         }
+
+#ifdef _WIN32
+        // Test safe cleanup of legacy Portable directories.
+        {
+            const auto port_root = directory / "legacy_portable_tests";
+            const auto current_install = port_root / "current_install";
+            std::error_code ec;
+            std::filesystem::remove_all(port_root, ec);
+            std::filesystem::create_directories(current_install);
+
+            // 1. Clean 0.4.9 portable directory -> removed completely.
+            const auto p049 = port_root / "NativeDNS-0.4.9-portable";
+            std::filesystem::create_directories(p049 / "bin" / "drivers");
+            std::filesystem::create_directories(p049 / "docs");
+            std::filesystem::create_directories(p049 / "logs");
+            put(p049 / "NativeDNS.exe", "launcher");
+            put(p049 / "Updater.exe", "updater");
+            put(p049 / "bin" / "NativeDNS.GUI.dll", "gui");
+            put(p049 / "bin" / "NativeDNS.CoreHost.dll", "core");
+            put(p049 / "bin" / "distribution", "portable\n");
+            put(p049 / "docs" / "README.md", "readme");
+            put(p049 / "logs" / "test.log", "log");
+            check(nd::remove_legacy_portable_directory(p049, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::removed_directory,
+                  "Removes clean 0.4.9 portable directory");
+            check(!std::filesystem::exists(p049), "0.4.9 portable directory deleted");
+
+            // 2. Clean 0.4.8 portable directory (app/bin layout) -> removed completely.
+            const auto p048 = port_root / "NativeDNS-0.4.8-portable";
+            std::filesystem::create_directories(p048 / "app" / "bin");
+            std::filesystem::create_directories(p048 / "logs");
+            put(p048 / "NativeDNS.exe", "launcher");
+            put(p048 / "app" / "bin" / "NativeDNS.CoreHost.exe", "core");
+            put(p048 / "app" / "bin" / "NativeDNS.GUI.exe", "gui");
+            put(p048 / "logs" / "old.log", "log");
+            check(nd::remove_legacy_portable_directory(p048, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::removed_directory,
+                  "Removes clean 0.4.8 portable directory");
+            check(!std::filesystem::exists(p048), "0.4.8 portable directory deleted");
+
+            // 3. Mixed directory with user file -> deletes only NativeDNS entries, preserves user file.
+            const auto mixed = port_root / "MixedTools";
+            std::filesystem::create_directories(mixed / "bin");
+            put(mixed / "NativeDNS.exe", "launcher");
+            put(mixed / "bin" / "NativeDNS.GUI.dll", "gui");
+            put(mixed / "bin" / "NativeDNS.CoreHost.dll", "core");
+            put(mixed / "bin" / "distribution", "portable\n");
+            put(mixed / "personal-notes.txt", "keep-me");
+            check(nd::remove_legacy_portable_directory(mixed, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::cleaned_entries,
+                  "Cleans only NativeDNS entries in mixed directory");
+            check(std::filesystem::exists(mixed) &&
+                      std::filesystem::exists(mixed / "personal-notes.txt"),
+                  "Preserves mixed directory and unrelated user files");
+            check(!std::filesystem::exists(mixed / "NativeDNS.exe") &&
+                      !std::filesystem::exists(mixed / "bin"),
+                  "Removed NativeDNS entries from mixed directory");
+
+            // 4. Executable install (distribution=executable or unins000.exe) -> skipped completely.
+            const auto exec_dir = port_root / "InstalledCopy";
+            std::filesystem::create_directories(exec_dir / "bin");
+            put(exec_dir / "NativeDNS.exe", "launcher");
+            put(exec_dir / "unins000.exe", "uninstaller");
+            put(exec_dir / "bin" / "NativeDNS.GUI.dll", "gui");
+            put(exec_dir / "bin" / "NativeDNS.CoreHost.dll", "core");
+            put(exec_dir / "bin" / "distribution", "executable\n");
+            check(nd::remove_legacy_portable_directory(exec_dir, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::skipped,
+                  "Skips installed executable directory");
+            check(std::filesystem::exists(exec_dir / "NativeDNS.exe"),
+                  "Does not modify executable directory");
+
+            // 5. Same directory as current_install or repo with .git -> skipped completely.
+            std::filesystem::create_directories(current_install / "bin");
+            put(current_install / "NativeDNS.exe", "launcher");
+            put(current_install / "bin" / "NativeDNS.GUI.dll", "gui");
+            put(current_install / "bin" / "NativeDNS.CoreHost.dll", "core");
+            put(current_install / "bin" / "distribution", "portable\n");
+            check(nd::remove_legacy_portable_directory(current_install, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::skipped,
+                  "Skips current_install_dir");
+
+            const auto git_dir = port_root / "DevRepo";
+            std::filesystem::create_directories(git_dir / "bin");
+            std::filesystem::create_directories(git_dir / ".git");
+            put(git_dir / "NativeDNS.exe", "launcher");
+            put(git_dir / "bin" / "NativeDNS.GUI.dll", "gui");
+            put(git_dir / "bin" / "NativeDNS.CoreHost.dll", "core");
+            put(git_dir / "bin" / "distribution", "portable\n");
+            check(nd::remove_legacy_portable_directory(git_dir, current_install) ==
+                      nd::LegacyPortableRemovalOutcome::skipped,
+                  "Skips directory containing .git");
+
+            std::filesystem::remove_all(port_root, ec);
+        }
+#endif
 
         // Delete only individually named test-owned files; no recursive deletion.
         std::filesystem::remove(path);
