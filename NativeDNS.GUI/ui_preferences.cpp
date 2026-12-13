@@ -524,7 +524,17 @@ constexpr std::array translations{
     Translation{"Offline: no active external network connection was detected.\nWhat to do: check your network adapter, Wi-Fi/Ethernet, or VPN connection. NativeDNS Service remains running and will resume DNS resolution automatically when connectivity returns.",
                 "Нет сети: активное внешнее подключение не обнаружено.\nЧто делать: проверьте сетевой адаптер, Wi-Fi/Ethernet или VPN. Служба NativeDNS продолжает работать и автоматически возобновит разрешение DNS при восстановлении связи."},
     Translation{"Service error: DNS interception backend reported an error.\nWhat to do: open Diagnostics -> Interception Diagnostics for details or click Restart Service.",
-                "Ошибка службы: перехватчик DNS сообщил об ошибке.\nЧто делать: откройте Диагностика -> Диагностика перехвата или нажмите «Перезапустить службу»."}};
+                "Ошибка службы: перехватчик DNS сообщил об ошибке.\nЧто делать: откройте Диагностика -> Диагностика перехвата или нажмите «Перезапустить службу»."},
+    Translation{"Search Hostnames (domain or pattern, e.g. api.chatgpt.com, *.google)...",
+                "Поиск по Hostnames (домен или шаблон, напр. api.chatgpt.com, *.google)..."},
+    Translation{"Clear search to reorder rules.",
+                "Очистите поиск, чтобы менять порядок правил."},
+    Translation{"No matches -> Default", "Нет совпадений → Default"},
+    Translation{"%1 of %2", "%1 из %2"},
+    Translation{"First matching rule: %1", "Первое сработавшее правило: %1"},
+    Translation{"First enabled matching rule", "Первое включённое совпавшее правило"},
+    Translation{"Test", "Проверить"},
+    Translation{"Test All", "Проверить все"}};
 class NativeDnsStyle final : public QProxyStyle {
 public:
     NativeDnsStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {

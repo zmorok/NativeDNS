@@ -64,7 +64,9 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollBar>
+#include <QShortcut>
 #include <QShowEvent>
+#include <QSortFilterProxyModel>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyledItemDelegate>
@@ -1032,6 +1034,37 @@ bool editServer(QWidget* parent,
     return dialog.exec() == QDialog::Accepted;
 }
 
+nd::TestResult runDnsServerTest(nd::Server server, const std::string& hostname = "iana.org") {
+    if ((server.protocol == nd::Protocol::doh || server.protocol == nd::Protocol::dot) &&
+        server.ip.empty() && server.bootstrap.empty()) {
+        if (!nd::platform::system_dns_servers().empty()) {
+            server.use_system_bootstrap = true;
+        } else {
+            try {
+                auto config = nd::default_config();
+                config.servers.push_back(server);
+                nd::prepare_secure_endpoints(config);
+                server = std::move(config.servers.back());
+            } catch (const nd::Error& error) {
+                nd::TestResult result;
+                result.protocol = server.protocol;
+                result.server_id = server.id;
+                result.error_code = error.code;
+                result.message = error.what();
+                return result;
+            } catch (const std::exception& error) {
+                nd::TestResult result;
+                result.protocol = server.protocol;
+                result.server_id = server.id;
+                result.error_code = "INTERNAL";
+                result.message = error.what();
+                return result;
+            }
+        }
+    }
+    return nd::test_server(server, hostname.empty() ? std::string("iana.org") : hostname);
+}
+
 class ServerDialog final : public QDialog {
 public:
     ~ServerDialog() override {
@@ -1263,34 +1296,7 @@ private:
             }
     }
     static nd::TestResult testServer(nd::Server server) {
-        if ((server.protocol == nd::Protocol::doh || server.protocol == nd::Protocol::dot) &&
-            server.ip.empty() && server.bootstrap.empty()) {
-            if (!nd::platform::system_dns_servers().empty()) {
-                server.use_system_bootstrap = true;
-            } else {
-                try {
-                    auto config = nd::default_config();
-                    config.servers.push_back(server);
-                    nd::prepare_secure_endpoints(config);
-                    server = std::move(config.servers.back());
-                } catch (const nd::Error& error) {
-                    nd::TestResult result;
-                    result.protocol = server.protocol;
-                    result.server_id = server.id;
-                    result.error_code = error.code;
-                    result.message = error.what();
-                    return result;
-                } catch (const std::exception& error) {
-                    nd::TestResult result;
-                    result.protocol = server.protocol;
-                    result.server_id = server.id;
-                    result.error_code = "INTERNAL";
-                    result.message = error.what();
-                    return result;
-                }
-            }
-        }
-        return nd::test_server(server);
+        return runDnsServerTest(std::move(server));
     }
     void checkSelected() {
         auto rows = table_->selectionModel()->selectedRows();
@@ -1666,13 +1672,21 @@ private:
 class ServerPoolsDialog final : public QDialog {
 public:
     using StatusFetcher = std::function<std::vector<nd::PoolStatusSnapshot>()>;
+    using ServerTester = std::function<nd::TestResult(const nd::Server&, const std::string&)>;
 
     ServerPoolsDialog(QWidget* parent,
                       nd::Config& config,
                       std::function<bool()> changed,
-                      StatusFetcher statusFetcher = {})
+                      StatusFetcher statusFetcher = {},
+                      ServerTester serverTester = {})
         : QDialog(parent), target_(config), original_(config), working_(config),
-          changed_(std::move(changed)), statusFetcher_(std::move(statusFetcher)) {
+          changed_(std::move(changed)), statusFetcher_(std::move(statusFetcher)),
+          serverTester_(std::move(serverTester)) {
+        if (!serverTester_) {
+            serverTester_ = [](const nd::Server& server, const std::string& hostname) {
+                return runDnsServerTest(server, hostname);
+            };
+        }
         setWindowTitle(uiText("Server Pools"));
         resize(760, 560);
 
@@ -1708,11 +1722,18 @@ public:
         typeButton_->setObjectName("poolTypeButton");
         removeButton_ = new QPushButton(uiText("Remove"), this);
         removeButton_->setObjectName("removePoolButton");
+        testButton_ = new QPushButton(uiText("Test"), this);
+        testButton_->setObjectName("testPoolButton");
+        testAllButton_ = new QPushButton(uiText("Test All"), this);
+        testAllButton_->setObjectName("testAllPoolsButton");
 
         auto* poolSide = new QVBoxLayout;
         poolSide->addWidget(createButton_);
         poolSide->addWidget(typeButton_);
         poolSide->addWidget(removeButton_);
+        poolSide->addSpacing(createButton_->sizeHint().height());
+        poolSide->addWidget(testButton_);
+        poolSide->addWidget(testAllButton_);
         poolSide->addStretch();
 
         auto* poolArea = new QHBoxLayout;
@@ -1737,6 +1758,8 @@ public:
         connect(createButton_, &QPushButton::clicked, this, [this] { createPool(); });
         connect(typeButton_, &QPushButton::clicked, this, [this] { editSelectedPoolType(); });
         connect(removeButton_, &QPushButton::clicked, this, [this] { removeSelected(); });
+        connect(testButton_, &QPushButton::clicked, this, [this] { testSelected(); });
+        connect(testAllButton_, &QPushButton::clicked, this, [this] { testAllPools(); });
         connect(ok, &QPushButton::clicked, this, [this] { commit(); });
         connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
         connect(poolTree_,
@@ -1788,6 +1811,8 @@ public:
     ~ServerPoolsDialog() override {
         *cancelled_ = true;
         pollTimer_.stop();
+        if (auto* pool = serverTestPool(working_.test_concurrency))
+            pool->clear();
     }
 
     bool addServersToPool(uint32_t poolId, const std::vector<uint32_t>& serverIds) {
@@ -1894,6 +1919,7 @@ private:
                         uiText("(seconds)"));
             }
 
+            const auto manualPoolIt = manualTests_.find(pool.id);
             const auto liveIt = liveStatus_.find(pool.id);
             bool sawChecked = false;
             bool anyHealthy = false;
@@ -1904,7 +1930,33 @@ private:
                 QString label = q(srv->name) + " [" + protocolFullText(srv->protocol) + "]";
                 QColor color = normalColor;
                 QString tip = q(serverAddress(*srv));
-                if (liveIt != liveStatus_.end()) {
+                const ManualMemberTest* manual = nullptr;
+                if (manualPoolIt != manualTests_.end()) {
+                    const auto mIt = manualPoolIt->second.find(sid);
+                    if (mIt != manualPoolIt->second.end())
+                        manual = &mIt->second;
+                }
+                if (manual && manual->testing) {
+                    label = uiText("Testing...") + " " + label;
+                    tip = uiText("Testing...") + "\n" + tip;
+                } else if (manual && manual->completed) {
+                    const auto& st = manual->status;
+                    if (st.health == nd::PoolMemberHealth::healthy) {
+                        sawChecked = true;
+                        anyHealthy = true;
+                        const auto rttInt =
+                            static_cast<long long>(std::llround(std::max(0.0, st.rtt_ms)));
+                        label = QString::number(rttInt) + " " + label;
+                        color = okColor;
+                        tip = QString("OK (%1 ms)\n%2")
+                                  .arg(QString::number(st.rtt_ms, 'f', 0), tip);
+                    } else if (st.health == nd::PoolMemberHealth::failed) {
+                        sawChecked = true;
+                        color = failColor;
+                        tip = (st.last_error.empty() ? uiText("Error") : q(st.last_error)) +
+                              "\n" + tip;
+                    }
+                } else if (liveIt != liveStatus_.end()) {
                     const auto mIt = liveIt->second.find(sid);
                     if (mIt != liveIt->second.end()) {
                         const auto& st = mIt->second;
@@ -1934,7 +1986,7 @@ private:
                 if (pool.id == selectPoolId && sid == selectServerId)
                     toSelect = memberItem;
             }
-            if (pool.type == nd::PoolType::redundancy && sawChecked && !anyHealthy)
+            if (sawChecked && !anyHealthy)
                 poolItem->setForeground(0, QBrush(failColor));
             else
                 poolItem->setForeground(0, QBrush(normalColor));
@@ -1949,11 +2001,54 @@ private:
         poolTree_->setUpdatesEnabled(true);
         updateButtons();
     }
+    struct MemberTestTask {
+        uint32_t pool_id = 0;
+        nd::Server server;
+        std::string hostname;
+    };
+    struct ManualMemberTest {
+        bool testing = false;
+        bool completed = false;
+        nd::PoolMemberStatus status;
+    };
+    const nd::ServerPool* findPool(uint32_t id) const {
+        const auto it = std::find_if(working_.pools.begin(),
+                                     working_.pools.end(),
+                                     [id](const nd::ServerPool& p) { return p.id == id; });
+        return it == working_.pools.end() ? nullptr : &*it;
+    }
+    std::string poolProbeHostname(const nd::ServerPool& pool) const {
+        if (pool.type == nd::PoolType::redundancy && !pool.test_hostname.empty())
+            return pool.test_hostname;
+        return working_.test_target.empty() ? std::string("iana.org") : working_.test_target;
+    }
     void updateButtons() {
         const auto* item = poolTree_->currentItem();
-        const bool hasPool = item && item->data(0, kPoolTreePoolIdRole).toUInt() != 0;
+        const uint32_t poolId = item ? item->data(0, kPoolTreePoolIdRole).toUInt() : 0;
+        const bool hasPool = poolId != 0;
+        const bool busy = activeTests_ > 0;
+        bool canTestSel = false;
+        if (const auto* pool = findPool(poolId)) {
+            const uint32_t sid = selectedMemberServerId();
+            if (sid)
+                canTestSel = findServer(sid) != nullptr;
+            else
+                canTestSel = std::any_of(pool->server_ids.begin(),
+                                         pool->server_ids.end(),
+                                         [this](uint32_t id) { return findServer(id) != nullptr; });
+        }
+        const bool anyMember = std::any_of(
+            working_.pools.begin(), working_.pools.end(), [this](const nd::ServerPool& pool) {
+                return std::any_of(pool.server_ids.begin(),
+                                   pool.server_ids.end(),
+                                   [this](uint32_t id) { return findServer(id) != nullptr; });
+            });
         typeButton_->setEnabled(hasPool);
         removeButton_->setEnabled(hasPool);
+        if (testButton_)
+            testButton_->setEnabled(!busy && canTestSel);
+        if (testAllButton_)
+            testAllButton_->setEnabled(!busy && anyMember);
     }
     void createPool() {
         nd::ServerPool pool;
@@ -2014,6 +2109,8 @@ private:
             if (it == working_.pools.end())
                 return;
             std::erase(it->server_ids, sid);
+            if (auto mtIt = manualTests_.find(poolId); mtIt != manualTests_.end())
+                mtIt->second.erase(sid);
             rebuildPoolTree(poolId, 0);
             return;
         }
@@ -2036,10 +2133,121 @@ private:
                 nd::ConfigEditor editor(working_);
                 editor.remove_pool(poolId);
                 working_ = editor.get();
+                manualTests_.erase(poolId);
                 rebuildPoolTree();
             } catch (const std::exception& e) {
                 QMessageBox::critical(this, "NativeDNS", e.what());
             }
+        }
+    }
+    void testSelected() {
+        if (activeTests_ > 0)
+            return;
+        const uint32_t poolId = selectedPoolId();
+        const auto* pool = findPool(poolId);
+        if (!pool)
+            return;
+        std::vector<MemberTestTask> tasks;
+        const std::string probeHost = poolProbeHostname(*pool);
+        if (const uint32_t selectedSid = selectedMemberServerId()) {
+            if (const auto* srv = findServer(selectedSid))
+                tasks.push_back({poolId, *srv, probeHost});
+        } else {
+            for (const uint32_t sid : pool->server_ids) {
+                if (const auto* srv = findServer(sid))
+                    tasks.push_back({poolId, *srv, probeHost});
+            }
+        }
+        startMemberTests(tasks);
+    }
+    void testAllPools() {
+        if (activeTests_ > 0)
+            return;
+        std::vector<MemberTestTask> tasks;
+        for (const auto& pool : working_.pools) {
+            const std::string probeHost = poolProbeHostname(pool);
+            for (const uint32_t sid : pool.server_ids) {
+                if (const auto* srv = findServer(sid))
+                    tasks.push_back({pool.id, *srv, probeHost});
+            }
+        }
+        startMemberTests(tasks);
+    }
+    void startMemberTests(const std::vector<MemberTestTask>& tasks) {
+        if (tasks.empty())
+            return;
+        auto* threadPool = serverTestPool(working_.test_concurrency);
+        if (!threadPool)
+            return;
+        for (const auto& task : tasks) {
+            auto& entry = manualTests_[task.pool_id][task.server.id];
+            entry.testing = true;
+            entry.completed = false;
+            entry.status = {};
+        }
+        activeTests_ += tasks.size();
+        rebuildPoolTree();
+        for (const auto& task : tasks) {
+            QPointer<ServerPoolsDialog> self(this);
+            auto cancelled = cancelled_;
+            auto tester = serverTester_;
+            threadPool->start([self, cancelled, tester, task] {
+                nd::TestResult result;
+                if (!cancelled->load()) {
+                    try {
+                        result = tester(task.server, task.hostname);
+                    } catch (const nd::Error& e) {
+                        result.error_code = e.code;
+                        result.message = e.what();
+                    } catch (const std::exception& e) {
+                        result.error_code = "INTERNAL";
+                        result.message = e.what();
+                    }
+                }
+                if (cancelled->load())
+                    return;
+                QMetaObject::invokeMethod(
+                    qApp,
+                    [self,
+                     cancelled,
+                     poolId = task.pool_id,
+                     serverId = task.server.id,
+                     result] {
+                        if (!self || cancelled->load())
+                            return;
+                        if (self->activeTests_ > 0)
+                            --self->activeTests_;
+                        const auto* pool = self->findPool(poolId);
+                        const bool stillMember =
+                            pool && std::find(pool->server_ids.begin(),
+                                              pool->server_ids.end(),
+                                              serverId) != pool->server_ids.end();
+                        if (stillMember) {
+                            auto& entry = self->manualTests_[poolId][serverId];
+                            entry.testing = false;
+                            entry.completed = true;
+                            entry.status.server_id = serverId;
+                            entry.status.health = result.success ? nd::PoolMemberHealth::healthy
+                                                                 : nd::PoolMemberHealth::failed;
+                            entry.status.rtt_ms = result.rtt_ms;
+                            if (!result.success) {
+                                entry.status.last_error =
+                                    result.error_code.empty()
+                                        ? result.message
+                                        : (result.message.empty()
+                                               ? result.error_code
+                                               : result.error_code + ": " + result.message);
+                            } else {
+                                entry.status.last_error.clear();
+                            }
+                        } else if (auto it = self->manualTests_.find(poolId);
+                                   it != self->manualTests_.end()) {
+                            it->second.erase(serverId);
+                        }
+                        self->rebuildPoolTree();
+                    },
+                    Qt::QueuedConnection);
+            });
         }
     }
     void refreshLiveStatus() {
@@ -2089,15 +2297,20 @@ private:
     nd::Config working_;
     std::function<bool()> changed_;
     StatusFetcher statusFetcher_;
+    ServerTester serverTester_;
     DraggableServerTable* serverTable_ = nullptr;
     PoolTreeWidget* poolTree_ = nullptr;
     QPushButton* createButton_ = nullptr;
     QPushButton* typeButton_ = nullptr;
     QPushButton* removeButton_ = nullptr;
+    QPushButton* testButton_ = nullptr;
+    QPushButton* testAllButton_ = nullptr;
     QTimer pollTimer_;
     std::atomic_bool pollPending_{false};
+    size_t activeTests_ = 0;
     std::shared_ptr<std::atomic_bool> cancelled_ = std::make_shared<std::atomic_bool>(false);
     std::unordered_map<uint32_t, std::unordered_map<uint32_t, nd::PoolMemberStatus>> liveStatus_;
+    std::unordered_map<uint32_t, std::unordered_map<uint32_t, ManualMemberTest>> manualTests_;
 };
 
 bool editRule(QWidget* parent,
@@ -2484,6 +2697,148 @@ protected:
     }
 };
 
+QString cleanHostnameSearchQuery(QString raw) {
+    QString qText = raw.trimmed();
+    const QString lower = qText.toLower();
+    if (lower.startsWith("https://"))
+        qText = qText.mid(8);
+    else if (lower.startsWith("http://"))
+        qText = qText.mid(7);
+    else if (lower.startsWith("dns://"))
+        qText = qText.mid(6);
+    else if (lower.startsWith("tls://"))
+        qText = qText.mid(6);
+
+    const int slash = qText.indexOf('/');
+    const int query = qText.indexOf('?');
+    const int hash = qText.indexOf('#');
+    int cut = qText.size();
+    for (int pos : {slash, query, hash})
+        if (pos >= 0 && pos < cut)
+            cut = pos;
+    qText.truncate(cut);
+
+    const int colon = qText.lastIndexOf(':');
+    if (colon > 0) {
+        bool allDigits = colon + 1 < qText.size();
+        for (int i = colon + 1; i < qText.size(); ++i) {
+            if (!qText[i].isDigit()) {
+                allDigits = false;
+                break;
+            }
+        }
+        if (allDigits && qText.indexOf(':') == colon)
+            qText.truncate(colon);
+    }
+
+    while (qText.endsWith('.'))
+        qText.chop(1);
+    return qText.trimmed().toLower();
+}
+
+bool ruleMatchesHostnameSearch(const nd::Rule& rule,
+                               const QString& cleanedLower,
+                               const std::string& normalizedHost) {
+    if (cleanedLower.isEmpty())
+        return true;
+    if (rule.is_default)
+        return false;
+    for (const auto& pattern : rule.patterns) {
+        if (q(pattern).contains(cleanedLower, Qt::CaseInsensitive))
+            return true;
+        if (!normalizedHost.empty()) {
+            try {
+                const auto normPattern = nd::normalize_dns_name(pattern, true);
+                if (nd::host_matches(normalizedHost, normPattern))
+                    return true;
+            } catch (const nd::Error&) {
+            }
+        }
+    }
+    return false;
+}
+
+class RulesFilterProxyModel final : public QSortFilterProxyModel {
+public:
+    explicit RulesFilterProxyModel(const nd::Config& current, QObject* parent = nullptr)
+        : QSortFilterProxyModel(parent), current_(current) {
+    }
+
+    void setSearchQuery(const QString& raw) {
+        const QString nextCleaned = cleanHostnameSearchQuery(raw);
+        if (nextCleaned == cleanedLower_)
+            return;
+        cleanedLower_ = nextCleaned;
+        normalizedHost_.clear();
+        if (!cleanedLower_.isEmpty() && !cleanedLower_.contains('*') && !cleanedLower_.contains('?')) {
+            try {
+                normalizedHost_ = nd::normalize_dns_name(s(cleanedLower_), false);
+            } catch (const nd::Error&) {
+                normalizedHost_.clear();
+            }
+        }
+        recomputeWinningRule();
+        invalidateFilter();
+    }
+
+    void recomputeWinningRule() {
+        winningRuleId_ = 0;
+        if (normalizedHost_.empty())
+            return;
+        for (const auto& rule : current_.rules) {
+            if (!rule.enabled || rule.is_default)
+                continue;
+            for (const auto& pattern : rule.patterns) {
+                try {
+                    const auto normPattern = nd::normalize_dns_name(pattern, true);
+                    if (nd::host_matches(normalizedHost_, normPattern)) {
+                        winningRuleId_ = rule.id;
+                        return;
+                    }
+                } catch (const nd::Error&) {
+                }
+            }
+        }
+    }
+
+    bool isSearchActive() const {
+        return !cleanedLower_.isEmpty();
+    }
+    const QString& cleanedQuery() const {
+        return cleanedLower_;
+    }
+    uint32_t winningRuleId() const {
+        return winningRuleId_;
+    }
+
+    QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override {
+        const auto base = QSortFilterProxyModel::data(index, role);
+        if (role == Qt::ToolTipRole && !cleanedLower_.isEmpty() && winningRuleId_ != 0 &&
+            index.isValid() && index.column() != 2 &&
+            index.data(ruleIdRole).toUInt() == winningRuleId_ &&
+            base.toString().isEmpty()) {
+            return uiText("First enabled matching rule");
+        }
+        return base;
+    }
+
+protected:
+    bool filterAcceptsRow(int sourceRow, const QModelIndex&) const override {
+        if (cleanedLower_.isEmpty())
+            return true;
+        if (sourceRow < 0 || static_cast<size_t>(sourceRow) >= current_.rules.size())
+            return false;
+        return ruleMatchesHostnameSearch(
+            current_.rules[static_cast<size_t>(sourceRow)], cleanedLower_, normalizedHost_);
+    }
+
+private:
+    const nd::Config& current_;
+    QString cleanedLower_;
+    std::string normalizedHost_;
+    uint32_t winningRuleId_ = 0;
+};
+
 class RulesDialog final : public QDialog {
 public:
     RulesDialog(QWidget* parent, nd::Config& config, std::function<bool()> changed)
@@ -2496,8 +2851,10 @@ public:
                 return updateRules({id}, [enabled](nd::Rule& rule) { rule.enabled = enabled; });
             },
             this);
+        proxy_ = new RulesFilterProxyModel(working_, this);
+        proxy_->setSourceModel(model_);
         table_ = new RulesTableView(this);
-        table_->setModel(model_);
+        table_->setModel(proxy_);
         new BoundedTableHeader(table_, {75, 140, 180, 100, 100}, 1, 2, 3);
         table_->setSelectionBehavior(QAbstractItemView::SelectRows);
         table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -2505,6 +2862,18 @@ public:
         configureFixedTableRows(table_);
 
         table_->setItemDelegateForColumn(0, new CenteredCheckDelegate(table_));
+
+        searchEdit_ = new QLineEdit(this);
+        searchEdit_->setObjectName("rulesHostnameSearchEdit");
+        searchEdit_->setClearButtonEnabled(true);
+        searchEdit_->setPlaceholderText(
+            uiText("Search Hostnames (domain or pattern, e.g. api.chatgpt.com, *.google)..."));
+        searchStatus_ = new QLabel(this);
+        searchStatus_->setObjectName("rulesHostnameSearchStatus");
+        searchStatus_->setVisible(false);
+        auto* searchBar = new QHBoxLayout;
+        searchBar->addWidget(searchEdit_, 1);
+        searchBar->addWidget(searchStatus_);
 
         auto* up = new QPushButton(uiText("Up"));
         auto* down = new QPushButton(uiText("Down"));
@@ -2531,9 +2900,10 @@ public:
         bottom->addStretch();
         bottom->addWidget(close);
         auto* root = new QVBoxLayout(this);
+        root->addLayout(searchBar);
         root->addLayout(content, 1);
         root->addLayout(bottom);
-        initializationControls_ = {table_, up, down, add, edit, clone, remove, ok};
+        initializationControls_ = {searchEdit_, table_, up, down, add, edit, clone, remove, ok};
         for (auto* control : initializationControls_)
             control->setEnabled(false);
 
@@ -2584,7 +2954,14 @@ public:
         const auto updateSingleRuleControls = [this, up, down, edit, clone, remove] {
             const bool single =
                 table_->isEnabled() && table_->selectionModel()->selectedRows().size() == 1;
-            for (auto* button : {up, down, edit, clone, remove})
+            const bool searchActive = proxy_ && proxy_->isSearchActive();
+            up->setEnabled(single && !searchActive);
+            down->setEnabled(single && !searchActive);
+            const QString reorderTip =
+                searchActive ? uiText("Clear search to reorder rules.") : QString();
+            up->setToolTip(reorderTip);
+            down->setToolTip(reorderTip);
+            for (auto* button : {edit, clone, remove})
                 button->setEnabled(single);
         };
         connect(table_->selectionModel(),
@@ -2592,6 +2969,18 @@ public:
                 this,
                 updateSingleRuleControls);
         updateSingleRuleControls_ = updateSingleRuleControls;
+        connect(searchEdit_, &QLineEdit::textChanged, this, [this](const QString& text) {
+            proxy_->setSearchQuery(text);
+            updateSearchSummary();
+            updateSingleRuleControls_();
+        });
+        auto* findShortcut = new QShortcut(QKeySequence::Find, this);
+        connect(findShortcut, &QShortcut::activated, this, [this] {
+            if (searchEdit_ && searchEdit_->isEnabled()) {
+                searchEdit_->setFocus();
+                searchEdit_->selectAll();
+            }
+        });
 
         connect(up, &QPushButton::clicked, this, [this] { move(-1); });
         connect(down, &QPushButton::clicked, this, [this] { move(1); });
@@ -2600,15 +2989,36 @@ public:
             rule.id = nextRuleId(working_);
             rule.name = s(uiText("New Rule"));
             rule.patterns = {"example.com"};
+            if (proxy_->isSearchActive() && proxy_->rowCount() == 0 &&
+                !proxy_->cleanedQuery().isEmpty()) {
+                try {
+                    rule.patterns = {nd::normalize_dns_name(s(proxy_->cleanedQuery()), true)};
+                } catch (const nd::Error&) {
+                }
+            }
             const auto validateAdd = [this](const nd::Rule& candidate) {
                 nd::ConfigEditor editor(working_);
                 editor.add_rule(candidate);
             };
-            if (editRule(this, working_, rule, validateAdd))
+            if (editRule(this, working_, rule, validateAdd)) {
                 apply([&](nd::ConfigEditor& editor) { editor.add_rule(rule); }, rule.id);
+                if (proxy_->isSearchActive()) {
+                    bool visible = false;
+                    for (int row = 0; row < proxy_->rowCount(); ++row) {
+                        if (proxy_->index(row, 0).data(ruleIdRole).toUInt() == rule.id) {
+                            visible = true;
+                            break;
+                        }
+                    }
+                    if (!visible) {
+                        searchEdit_->clear();
+                        reload(rule.id);
+                    }
+                }
+            }
         });
         connect(clone, &QPushButton::clicked, this, [this] {
-            const int row = table_->currentIndex().row();
+            const int row = currentSourceRow();
             if (row < 0)
                 return;
             const auto id = nextRuleId(working_);
@@ -2619,7 +3029,7 @@ public:
                 id);
         });
         connect(edit, &QPushButton::clicked, this, [this] {
-            const int row = table_->currentIndex().row();
+            const int row = currentSourceRow();
             if (row < 0)
                 return;
             auto rule = working_.rules[static_cast<size_t>(row)];
@@ -2631,7 +3041,7 @@ public:
                 apply([&](nd::ConfigEditor& editor) { editor.update_rule(rule); }, rule.id);
         });
         connect(remove, &QPushButton::clicked, this, [this] {
-            const int row = table_->currentIndex().row();
+            const int row = currentSourceRow();
             if (row < 0)
                 return;
             if (working_.rules[static_cast<size_t>(row)].is_default) {
@@ -2658,6 +3068,14 @@ public:
     }
 
 protected:
+    void keyPressEvent(QKeyEvent* event) override {
+        if (event->key() == Qt::Key_Escape && searchEdit_ && !searchEdit_->text().isEmpty()) {
+            searchEdit_->clear();
+            event->accept();
+            return;
+        }
+        QDialog::keyPressEvent(event);
+    }
     void paintEvent(QPaintEvent* event) override {
         QDialog::paintEvent(event);
         if (initializationScheduled_)
@@ -2667,6 +3085,8 @@ protected:
             original_ = target_;
             working_ = target_;
             model_->refresh();
+            proxy_->recomputeWinningRule();
+            updateSearchSummary();
             table_->doItemsLayout();
             for (auto* control : initializationControls_)
                 control->setEnabled(true);
@@ -2707,6 +3127,47 @@ private:
             ids.insert(clicked.data(ruleIdRole).toUInt());
         return ids;
     }
+    int currentSourceRow() const {
+        const auto current = table_->currentIndex();
+        if (!current.isValid())
+            return -1;
+        const int sourceRow = proxy_->mapToSource(current).row();
+        if (sourceRow < 0 || static_cast<size_t>(sourceRow) >= working_.rules.size())
+            return -1;
+        return sourceRow;
+    }
+    void updateSearchSummary() {
+        if (!searchStatus_ || !proxy_)
+            return;
+        if (!proxy_->isSearchActive()) {
+            searchStatus_->setVisible(false);
+            searchStatus_->clear();
+            searchStatus_->setToolTip({});
+            return;
+        }
+        size_t totalCustom = 0;
+        for (const auto& rule : working_.rules)
+            if (!rule.is_default)
+                ++totalCustom;
+        const int matched = proxy_->rowCount();
+        if (matched == 0) {
+            searchStatus_->setText(uiText("No matches -> Default"));
+            searchStatus_->setToolTip({});
+        } else {
+            searchStatus_->setText(uiText("%1 of %2").arg(matched).arg(totalCustom));
+            QString tip;
+            if (const uint32_t winId = proxy_->winningRuleId()) {
+                for (const auto& rule : working_.rules) {
+                    if (rule.id == winId) {
+                        tip = uiText("First matching rule: %1").arg(q(rule.name));
+                        break;
+                    }
+                }
+            }
+            searchStatus_->setToolTip(tip);
+        }
+        searchStatus_->setVisible(true);
+    }
     bool updateRules(const std::unordered_set<uint32_t>& ids,
                      const std::function<void(nd::Rule&)>& update) {
         try {
@@ -2720,6 +3181,9 @@ private:
             nd::validate(next);
             working_ = std::move(next);
             model_->refreshRuleData();
+            proxy_->recomputeWinningRule();
+            updateSearchSummary();
+            updateSingleRuleControls_();
             return true;
         } catch (const std::exception& e) {
             QMessageBox::critical(this, "NativeDNS", e.what());
@@ -2728,7 +3192,9 @@ private:
         }
     }
     void move(int direction) {
-        const int row = table_->currentIndex().row();
+        if (proxy_->isSearchActive())
+            return;
+        const int row = currentSourceRow();
         if (row < 0)
             return;
         const auto id = working_.rules[static_cast<size_t>(row)].id;
@@ -2736,21 +3202,30 @@ private:
     }
     void reload(uint32_t selectedId = 0) {
         model_->refresh();
-        int selectedRow = -1;
+        proxy_->recomputeWinningRule();
+        updateSearchSummary();
+        int selectedSourceRow = -1;
         if (selectedId)
             for (size_t row = 0; row < working_.rules.size(); ++row)
                 if (working_.rules[row].id == selectedId) {
-                    selectedRow = static_cast<int>(row);
+                    selectedSourceRow = static_cast<int>(row);
                     break;
                 }
-        if (selectedRow >= 0)
-            table_->selectRow(selectedRow);
+        if (selectedSourceRow >= 0) {
+            const auto proxyIdx = proxy_->mapFromSource(model_->index(selectedSourceRow, 0));
+            if (proxyIdx.isValid())
+                table_->selectRow(proxyIdx.row());
+        }
+        updateSingleRuleControls_();
     }
     nd::Config& target_;
     nd::Config original_;
     nd::Config working_;
     std::function<bool()> changed_;
+    QLineEdit* searchEdit_ = nullptr;
+    QLabel* searchStatus_ = nullptr;
     RulesTableModel* model_ = nullptr;
+    RulesFilterProxyModel* proxy_ = nullptr;
     QTableView* table_ = nullptr;
     std::vector<QWidget*> initializationControls_;
     std::function<void()> updateSingleRuleControls_;

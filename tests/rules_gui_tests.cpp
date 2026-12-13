@@ -937,6 +937,209 @@ private slots:
         QCOMPARE(QString::fromStdString(testHost), QString("example.org"));
         QCOMPARE(recheck, 30u);
     }
+
+    void rulesHostnameSearchFiltersAndDisablesReorder() {
+        auto searchCfg = nd::default_config();
+        {
+            nd::Server srv;
+            srv.id = 10;
+            srv.name = "Primary DNS";
+            srv.protocol = nd::Protocol::udp;
+            srv.ip = "1.1.1.1";
+            srv.port = 53;
+            searchCfg.servers.push_back(srv);
+        }
+        {
+            nd::Rule r;
+            r.id = 2;
+            r.name = "RuleChatGPTOnlyNameMatchHidden";
+            r.patterns = {"openai.org", "*.openai.org"};
+            r.action = nd::Action::process;
+            r.server_id = 10;
+            searchCfg.rules.insert(searchCfg.rules.end() - 1, r);
+        }
+        {
+            nd::Rule r;
+            r.id = 3;
+            r.name = "[AI] OpenAI";
+            r.patterns = {"chatgpt.com", "*.chatgpt.com"};
+            r.action = nd::Action::process;
+            r.server_id = 10;
+            searchCfg.rules.insert(searchCfg.rules.end() - 1, r);
+        }
+        {
+            nd::Rule r;
+            r.id = 4;
+            r.name = "[Dev] GitHub";
+            r.patterns = {"api.github.com", "*.github.com"};
+            r.action = nd::Action::process;
+            r.server_id = 10;
+            searchCfg.rules.insert(searchCfg.rules.end() - 1, r);
+        }
+        nd::validate(searchCfg);
+
+        int savedCount = 0;
+        RulesDialog dlg(nullptr, searchCfg, [&] {
+            ++savedCount;
+            return true;
+        });
+        auto* view = dlg.findChild<QTableView*>();
+        auto* searchEdit = dlg.findChild<QLineEdit*>("rulesHostnameSearchEdit");
+        auto* searchStatus = dlg.findChild<QLabel*>("rulesHostnameSearchStatus");
+        QVERIFY(view && searchEdit && searchStatus);
+        auto findBtn = [&](const char* key) -> QPushButton* {
+            for (auto* b : dlg.findChildren<QPushButton*>())
+                if (b->text() == uiText(key))
+                    return b;
+            return nullptr;
+        };
+        auto* upBtn = findBtn("Up");
+        auto* downBtn = findBtn("Down");
+        QVERIFY(upBtn && downBtn);
+
+        dlg.show();
+        QTRY_VERIFY(searchEdit->isEnabled());
+        QCOMPARE(view->model()->rowCount(), 4); // 3 custom + Default
+
+        // 1) Searching full URL matches *.chatgpt.com via wildcard and excludes Rule name match.
+        searchEdit->setText("https://api.chatgpt.com/v1/chat");
+        QCOMPARE(view->model()->rowCount(), 1);
+        QCOMPARE(view->model()->index(0, 1).data(Qt::DisplayRole).toString(), QString("[AI] OpenAI"));
+        QVERIFY(searchStatus->isVisible());
+        QCOMPARE(searchStatus->text(), uiText("%1 of %2").arg(1).arg(3));
+
+        // Up/Down must stay disabled while search is active even when 1 row is selected.
+        view->selectRow(0);
+        QVERIFY(!upBtn->isEnabled());
+        QVERIFY(!downBtn->isEnabled());
+
+        // Toggling checkbox on filtered row works on the correct rule ID.
+        const auto checkIdx = view->model()->index(0, 0);
+        QCOMPARE(checkIdx.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+        QVERIFY(view->model()->setData(checkIdx, Qt::Unchecked, Qt::CheckStateRole));
+        QCOMPARE(view->model()->index(0, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+
+        // 2) Searching "RuleChatGPTOnlyNameMatchHidden" only searches Hostnames -> 0 matches.
+        searchEdit->setText("RuleChatGPTOnlyNameMatchHidden");
+        QCOMPARE(view->model()->rowCount(), 0);
+        QCOMPARE(searchStatus->text(), uiText("No matches -> Default"));
+
+        // 3) Escape clears search instead of closing the dialog.
+        QTest::keyClick(&dlg, Qt::Key_Escape);
+        QVERIFY(dlg.isVisible());
+        QVERIFY(searchEdit->text().isEmpty());
+        QCOMPARE(view->model()->rowCount(), 4);
+
+        // Clearing search re-enables Up/Down for a selected row.
+        view->selectRow(1);
+        QTRY_VERIFY(upBtn->isEnabled());
+        QTRY_VERIFY(downBtn->isEnabled());
+
+        findBtn("OK")->click();
+        QCOMPARE(savedCount, 1);
+        QVERIFY(!searchCfg.rules[1].enabled);
+    }
+
+    void serverPoolsTestAndTestAllButtons() {
+        auto cfg = nd::default_config();
+        {
+            nd::Server s1;
+            s1.id = 10;
+            s1.name = "Good Server";
+            s1.protocol = nd::Protocol::doh;
+            s1.port = 443;
+            s1.url = "https://good.test/dns-query";
+            cfg.servers.push_back(s1);
+            nd::Server s2;
+            s2.id = 20;
+            s2.name = "Broken Server";
+            s2.protocol = nd::Protocol::dot;
+            s2.port = 853;
+            s2.hostname = "bad.test";
+            cfg.servers.push_back(s2);
+        }
+        nd::ServerPool redPool;
+        redPool.id = 1;
+        redPool.name = "Primary";
+        redPool.type = nd::PoolType::redundancy;
+        redPool.test_hostname = "probe.example";
+        redPool.server_ids = {10, 20};
+        nd::ServerPool lbPool;
+        lbPool.id = 2;
+        lbPool.name = "Balanced";
+        lbPool.type = nd::PoolType::load_balancing;
+        lbPool.server_ids = {10};
+        cfg.pools = {redPool, lbPool};
+        nd::validate(cfg);
+
+        std::mutex callsMutex;
+        std::vector<std::pair<uint32_t, std::string>> calls;
+        ServerPoolsDialog dlg(
+            nullptr,
+            cfg,
+            [] { return true; },
+            [] { return std::vector<nd::PoolStatusSnapshot>{}; },
+            [&](const nd::Server& srv, const std::string& host) {
+                {
+                    std::lock_guard lock(callsMutex);
+                    calls.emplace_back(srv.id, host);
+                }
+                nd::TestResult r;
+                r.server_id = srv.id;
+                r.protocol = srv.protocol;
+                r.hostname = host;
+                if (srv.id == 10) {
+                    r.success = true;
+                    r.rtt_ms = 42.3;
+                } else {
+                    r.success = false;
+                    r.error_code = "TIMEOUT";
+                    r.message = "Timed out";
+                }
+                return r;
+            });
+
+        auto* tree = dlg.findChild<QTreeWidget*>("serverPoolsTree");
+        auto* testBtn = dlg.findChild<QPushButton*>("testPoolButton");
+        auto* testAllBtn = dlg.findChild<QPushButton*>("testAllPoolsButton");
+        QVERIFY(tree && testBtn && testAllBtn);
+
+        dlg.show();
+        QCOMPARE(tree->topLevelItemCount(), 2);
+        QVERIFY(!testBtn->isEnabled());
+        QVERIFY(testAllBtn->isEnabled());
+
+        // 1) Select first member (server 10 inside Redundancy pool) -> Test only that member.
+        tree->setCurrentItem(tree->topLevelItem(0)->child(0));
+        QVERIFY(testBtn->isEnabled());
+        QTest::mouseClick(testBtn, Qt::LeftButton);
+        QTRY_VERIFY(tree->topLevelItem(0)->child(0)->text(0).startsWith("42 "));
+        QCOMPARE(calls.size(), size_t{1});
+        QCOMPARE(calls[0].first, 10u);
+        QCOMPARE(calls[0].second, std::string("probe.example"));
+        QVERIFY(tree->topLevelItem(0)->child(0)->toolTip(0).contains("OK (42 ms)"));
+
+        // 2) Select first pool node -> Test all members in that pool (both 10 and 20).
+        {
+            std::lock_guard lock(callsMutex);
+            calls.clear();
+        }
+        tree->setCurrentItem(tree->topLevelItem(0));
+        QTest::mouseClick(testBtn, Qt::LeftButton);
+        QTRY_VERIFY(testBtn->isEnabled() &&
+                    tree->topLevelItem(0)->child(1)->toolTip(0).contains("TIMEOUT: Timed out"));
+        QCOMPARE(calls.size(), size_t{2});
+
+        // 3) Click Test All -> tests every member across both Redundancy and Load Balancing pools.
+        {
+            std::lock_guard lock(callsMutex);
+            calls.clear();
+        }
+        QTest::mouseClick(testAllBtn, Qt::LeftButton);
+        QTRY_VERIFY(testAllBtn->isEnabled() &&
+                    tree->topLevelItem(1)->child(0)->text(0).startsWith("42 "));
+        QCOMPARE(calls.size(), size_t{3});
+    }
 };
 
 QTEST_MAIN(RulesGuiTests)
