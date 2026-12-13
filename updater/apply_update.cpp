@@ -59,7 +59,13 @@ std::string narrow_utf8(const std::wstring& value) {
     return out;
 }
 
-void copy_or_move_entry(const std::filesystem::path& src, const std::filesystem::path& dst) {
+std::string text_utf8(bool ru, const char* en, const char* ru_text) {
+    return ru ? std::string(ru_text) : std::string(en);
+}
+
+void copy_or_move_entry(const std::filesystem::path& src,
+                        const std::filesystem::path& dst,
+                        bool russian_ui) {
     std::error_code ec;
     std::filesystem::rename(src, dst, ec);
     if (!ec)
@@ -70,13 +76,19 @@ void copy_or_move_entry(const std::filesystem::path& src, const std::filesystem:
         dst,
         std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing,
         ec);
-    if (ec)
-        throw std::runtime_error("Cannot install updated entry " +
-                                 narrow_utf8(dst.filename().wstring()) + ": " + ec.message());
+    if (ec) {
+        const std::string name = narrow_utf8(dst.filename().wstring());
+        throw std::runtime_error(
+            text_utf8(russian_ui,
+                      "Portable update stage failed: cannot install updated entry ",
+                      "Этап обновления (portable): не удалось установить обновлённый элемент ") +
+            name + ": " + ec.message());
+    }
 }
 
 void move_with_retry(const std::filesystem::path& src,
                      const std::filesystem::path& dst,
+                     bool russian_ui,
                      int max_attempts = 40,
                      uint32_t retry_delay_ms = 200) {
     std::error_code ec;
@@ -89,8 +101,12 @@ void move_with_retry(const std::filesystem::path& src,
         if (attempt + 1 < attempts && retry_delay_ms > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(retry_delay_ms));
     }
-    throw std::runtime_error("File or directory is locked and cannot be replaced (" +
-                             narrow_utf8(src.filename().wstring()) + "): " + ec.message());
+    const std::string name = narrow_utf8(src.filename().wstring());
+    throw std::runtime_error(
+        text_utf8(russian_ui,
+                  "Portable update stage failed: file or directory is locked and cannot be replaced (",
+                  "Этап обновления (portable): файл или папка заняты другим процессом (") +
+        name + "): " + ec.message());
 }
 
 std::wstring widen_ascii(const char* value) {
@@ -198,8 +214,12 @@ void apply_portable_update(const std::filesystem::path& zip_path,
     };
 
     std::error_code ec;
-    if (!std::filesystem::is_directory(install_dir, ec))
-        throw std::runtime_error("Target installation directory does not exist.");
+    if (!std::filesystem::is_directory(install_dir, ec)) {
+        throw std::runtime_error(
+            text_utf8(russian_ui,
+                      "Portable update stage failed: target installation directory does not exist.",
+                      "Этап обновления (portable): целевая папка установки не существует."));
+    }
 
     const auto staged_dir = temp_work_dir / L"staged";
     std::filesystem::remove_all(staged_dir, ec);
@@ -220,9 +240,13 @@ void apply_portable_update(const std::filesystem::path& zip_path,
                                  std::filesystem::path(L"bin") / L"NativeDNS.GUI.dll",
                                  std::filesystem::path(L"bin") / L"NativeDNS.CoreHost.dll",
                                  std::filesystem::path(L"bin") / L"drivers" / L"WinDivert64.sys"}) {
-        if (!std::filesystem::is_regular_file(package_root / required, ec))
-            throw std::runtime_error("Extracted update package is missing " +
-                                     narrow_utf8(required.wstring()));
+        if (!std::filesystem::is_regular_file(package_root / required, ec)) {
+            throw std::runtime_error(
+                text_utf8(russian_ui,
+                          "Portable update stage failed: extracted update package is missing ",
+                          "Этап обновления (portable): в распакованном архиве отсутствует файл ") +
+                narrow_utf8(required.wstring()));
+        }
     }
 
     // Ensure portable distribution marker is present in the staged payload.
@@ -275,7 +299,7 @@ void apply_portable_update(const std::filesystem::path& zip_path,
                 continue;
             if (!managed_names.contains(lname))
                 continue;
-            move_with_retry(item.path(), backup_dir / name, move_retries, retry_delay_ms);
+            move_with_retry(item.path(), backup_dir / name, russian_ui, move_retries, retry_delay_ms);
             backed_up.push_back(name);
         }
 
@@ -285,7 +309,7 @@ void apply_portable_update(const std::filesystem::path& zip_path,
         for (const auto& src : new_entries) {
             const auto name = src.filename().wstring();
             installed.push_back(name);
-            copy_or_move_entry(src, install_dir / name);
+            copy_or_move_entry(src, install_dir / name, russian_ui);
         }
     } catch (...) {
         // Rollback: remove partially installed entries and restore everything from backup_dir.
@@ -305,13 +329,70 @@ void apply_portable_update(const std::filesystem::path& zip_path,
     std::filesystem::remove_all(staged_dir, ec);
 }
 
+std::string format_inno_setup_exit_error(uint32_t exit_code, bool russian_ui) {
+    switch (exit_code) {
+        case 1:
+            return text_utf8(russian_ui,
+                             "Installer stage failed: Setup failed to initialize (exit code 1).",
+                             "Этап установки: не удалось инициализировать установщик (код 1).");
+        case 2:
+            return text_utf8(
+                russian_ui,
+                "Installer stage cancelled before installation started (UAC administrator prompt "
+                "was declined or timed out, or setup was cancelled; exit code 2).",
+                "Этап установки: установка отменена до начала (запрос прав администратора UAC был "
+                "отклонён или истёк по времени, либо установка отменена; код 2).");
+        case 3:
+            return text_utf8(
+                russian_ui,
+                "Installer stage failed while preparing to install (exit code 3).",
+                "Этап установки: критическая ошибка при подготовке к установке (код 3).");
+        case 4:
+            return text_utf8(
+                russian_ui,
+                "Installer stage failed with a fatal error during installation (exit code 4).",
+                "Этап установки: критическая ошибка во время установки файлов (код 4).");
+        case 5:
+            return text_utf8(
+                russian_ui,
+                "Installer stage cancelled by the user during installation (exit code 5).",
+                "Этап установки: установка прервана пользователем во время выполнения (код 5).");
+        case 6:
+            return text_utf8(
+                russian_ui,
+                "Installer stage was terminated by the debugger or system (exit code 6).",
+                "Этап установки: процесс установщика был принудительно завершён (код 6).");
+        case 7:
+            return text_utf8(
+                russian_ui,
+                "Installer stage failed while preparing to install; a system restart is required "
+                "(exit code 7).",
+                "Этап установки: ошибка подготовки к установке, требуется перезагрузка компьютера "
+                "(код 7).");
+        case 8:
+            return text_utf8(
+                russian_ui,
+                "Installer stage failed during installation; a system restart is required to "
+                "complete changes (exit code 8).",
+                "Этап установки: ошибка во время установки, требуется перезагрузка компьютера "
+                "(код 8).");
+        default:
+            return text_utf8(
+                       russian_ui,
+                       "Installer stage failed: NativeDNS installer exited with unexpected code ",
+                       "Этап установки: установщик NativeDNS завершился с непредвиденным кодом ") +
+                   std::to_string(exit_code) + ".";
+    }
+}
+
 std::wstring build_inno_setup_arguments(const std::filesystem::path& install_dir) {
     return L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=" +
            quote_arg(install_dir.wstring());
 }
 
 void run_executable_installer(const std::filesystem::path& setup_exe,
-                              const std::filesystem::path& install_dir) {
+                              const std::filesystem::path& install_dir,
+                              bool russian_ui) {
     const std::wstring params = build_inno_setup_arguments(install_dir);
     SHELLEXECUTEINFOW info{sizeof(info)};
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
@@ -323,24 +404,40 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
 
     if (!ShellExecuteExW(&info)) {
         const DWORD err = GetLastError();
-        if (err == ERROR_CANCELLED)
-            throw std::runtime_error("Installer elevation was cancelled by the user.");
-        throw std::runtime_error("Cannot start NativeDNS installer: Win32=" + std::to_string(err));
+        if (err == ERROR_CANCELLED) {
+            throw std::runtime_error(text_utf8(
+                russian_ui,
+                "Installer stage cancelled: administrator elevation (UAC) was declined or timed "
+                "out.",
+                "Этап установки: запрос прав администратора (UAC) был отклонён или истёк по "
+                "времени."));
+        }
+        throw std::runtime_error(
+            text_utf8(russian_ui,
+                      "Installer stage failed: cannot start NativeDNS installer (Win32=",
+                      "Этап установки: не удалось запустить установщик NativeDNS (Win32=") +
+            std::to_string(err) + ").");
     }
-    if (!info.hProcess)
-        throw std::runtime_error("Installer did not return a process handle.");
+    if (!info.hProcess) {
+        throw std::runtime_error(
+            text_utf8(russian_ui,
+                      "Installer stage failed: installer did not return a process handle.",
+                      "Этап установки: система не вернула дескриптор процесса установщика."));
+    }
 
     WaitForSingleObject(info.hProcess, INFINITE);
     DWORD exit_code = 1;
     GetExitCodeProcess(info.hProcess, &exit_code);
     CloseHandle(info.hProcess);
-    if (exit_code != 0)
-        throw std::runtime_error("NativeDNS installer exited with code " +
-                                 std::to_string(exit_code));
+    if (exit_code != 0) {
+        throw std::runtime_error(
+            format_inno_setup_exit_error(static_cast<uint32_t>(exit_code), russian_ui));
+    }
 }
 
 void relaunch_application(const std::filesystem::path& install_dir,
-                          const std::wstring& extra_args) {
+                          const std::wstring& extra_args,
+                          bool russian_ui) {
     const auto exe = install_dir / widen_ascii(nd::build::gui_exe_name);
     std::wstring cmd = quote_arg(exe.wstring());
     if (!extra_args.empty()) {
@@ -359,8 +456,12 @@ void relaunch_application(const std::filesystem::path& install_dir,
                         install_dir.c_str(),
                         &si,
                         &pi)) {
-        throw std::runtime_error("Updated NativeDNS could not be restarted: Win32=" +
-                                 std::to_string(GetLastError()));
+        const DWORD err = GetLastError();
+        throw std::runtime_error(
+            text_utf8(russian_ui,
+                      "Relaunch stage failed: updated NativeDNS could not be started (Win32=",
+                      "Этап перезапуска: не удалось запустить обновлённый NativeDNS (Win32=") +
+            std::to_string(err) + ").");
     }
     (void)AllowSetForegroundWindow(pi.dwProcessId);
     CloseHandle(pi.hThread);

@@ -309,6 +309,24 @@ void test_inno_setup_arguments() {
         throw std::runtime_error("Unexpected Inno Setup argument formatting");
 }
 
+void test_inno_setup_exit_error_messages() {
+    for (uint32_t code : {1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 42u}) {
+        const std::string en = nd::updater::format_inno_setup_exit_error(code, false);
+        const std::string ru = nd::updater::format_inno_setup_exit_error(code, true);
+        if (en.empty() || ru.empty())
+            throw std::runtime_error("Empty Inno Setup exit error message");
+        if (en.find("Installer stage") == std::string::npos)
+            throw std::runtime_error("English exit error missing stage prefix");
+        if (ru.find("Этап установки") == std::string::npos)
+            throw std::runtime_error("Russian exit error missing stage prefix");
+        const std::string code_str = std::to_string(code);
+        if (en.find(code_str) == std::string::npos || ru.find(code_str) == std::string::npos)
+            throw std::runtime_error("Exit error missing numeric code");
+        if (code == 2 && (en.find("UAC") == std::string::npos || ru.find("UAC") == std::string::npos))
+            throw std::runtime_error("Exit code 2 message missing UAC explanation");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -318,6 +336,7 @@ int main() {
         test_deflate_extract_and_portable_apply(temp.path);
         test_rollback_when_file_locked(temp.path);
         test_inno_setup_arguments();
+        test_inno_setup_exit_error_messages();
         std::cout << "updater_tests: PASS\n";
         return 0;
     } catch (const std::exception& error) {

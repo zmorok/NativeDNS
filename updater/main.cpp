@@ -310,7 +310,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
                 post_progress(-1,
                               opt.russian ? L"Запуск установщика NativeDNS..."
                                           : L"Running NativeDNS installer...");
-                nd::updater::run_executable_installer(opt.package_path, opt.install_dir);
+                nd::updater::run_executable_installer(
+                    opt.package_path, opt.install_dir, opt.russian);
             } else {
                 const auto work_dir =
                     std::filesystem::temp_directory_path() /
@@ -329,7 +330,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             post_progress(100,
                           opt.russian ? L"Запуск обновлённого NativeDNS..."
                                       : L"Starting updated NativeDNS...");
-            nd::updater::relaunch_application(opt.install_dir, opt.relaunch_args);
+            nd::updater::relaunch_application(opt.install_dir, opt.relaunch_args, opt.russian);
         } catch (const std::exception& error) {
             std::lock_guard lock(ui.mutex);
             ui.failed = true;
