@@ -20,7 +20,7 @@
   #define ConfigurationSuffix ""
 #endif
 
-#if (DevBuild == 1) || (DevBuild == "1")
+#if DevBuild == "1"
   #define AppIdValue "{{B7A4F9E2-9C31-4E58-A1D2-8F0E5C2A4B9D}"
   #define AppNameValue "NativeDNS Dev"
   #define InstallDirName "NativeDNS-Dev"
