@@ -230,7 +230,11 @@ UpdateDialog::UpdateDialog(const QString& currentVersion,
                            QWidget* parent,
                            QNetworkAccessManager* network)
     : QDialog(parent), currentVersion_(currentVersion),
+#ifdef _WIN32
+      distributionKind_(nd::platform::DistributionKind::executable),
+#else
       distributionKind_(nd::platform::distribution_kind()),
+#endif
       downloadDirectory_(QString::fromUtf8(
           nd::platform::path_to_utf8(nd::platform::user_config_directory() / "updates"))),
       network_(network ? network : new QNetworkAccessManager(this)),

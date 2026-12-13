@@ -100,11 +100,23 @@ private slots:
         QCOMPARE(dialog->buttons().size(), 2);
         QVERIFY(dialog->informativeText().contains(diagnostics));
         auto* close = dialog->findChild<QPushButton*>("closeControlError");
-        auto* terminate = dialog->findChild<QPushButton*>("terminateApplication");
-        QVERIFY(close && terminate);
+#ifdef _WIN32
+        auto* actionButton = dialog->findChild<QPushButton*>("restartService");
+        QVERIFY(close && actionButton);
         QCOMPARE(dialog->defaultButton(), close);
         QCOMPARE(dialog->escapeButton(), close);
-        QCOMPARE(dialog->buttonRole(terminate), QMessageBox::DestructiveRole);
+        QCOMPARE(dialog->buttonRole(actionButton), QMessageBox::AcceptRole);
+        const QString expectedAction = "restartService";
+        const char* actionObjectName = "restartService";
+#else
+        auto* actionButton = dialog->findChild<QPushButton*>("terminateApplication");
+        QVERIFY(close && actionButton);
+        QCOMPARE(dialog->defaultButton(), close);
+        QCOMPARE(dialog->escapeButton(), close);
+        QCOMPARE(dialog->buttonRole(actionButton), QMessageBox::DestructiveRole);
+        const QString expectedAction = "terminateApplication";
+        const char* actionObjectName = "terminateApplication";
+#endif
         QString action;
         connect(dialog, &QMessageBox::buttonClicked, this, [&action](QAbstractButton* button) {
             action = button->objectName();
@@ -119,8 +131,8 @@ private slots:
             action = button->objectName();
         });
         dialog->show();
-        dialog->findChild<QPushButton*>("terminateApplication")->click();
-        QCOMPARE(action, QString("terminateApplication"));
+        dialog->findChild<QPushButton*>(actionObjectName)->click();
+        QCOMPARE(action, expectedAction);
         QTRY_VERIFY(dialog.isNull());
     }
     void init() {

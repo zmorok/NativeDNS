@@ -16,6 +16,7 @@
 #include <nativedns/platform.hpp>
 #include <nativedns/network_preflight.hpp>
 #include <nativedns/router.hpp>
+#include <nativedns/service.hpp>
 #include <QApplication>
 #include <QAbstractTableModel>
 #include <QAbstractItemView>
@@ -111,11 +112,29 @@ nd::IpcResponse readCoreStatus(const std::string& endpoint = nd::core_pipe_name)
     return nd::pipe_request(endpoint, nd::IpcOperation::status, {}, corePollTimeoutMs);
 }
 
+#ifndef _WIN32
 QString coreHostExecutable() {
     return QString::fromUtf8(nd::platform::path_to_utf8(nd::platform::core_host_executable()).c_str());
 }
+#endif
 
 QMessageBox* coreControlFailureDialog(QWidget* parent, const QString& details) {
+#ifdef _WIN32
+    auto* dialog = new QMessageBox(QMessageBox::Critical,
+                                   QString::fromLatin1(nd::build::app_name),
+                                   uiText("Connection to NativeDNS Service was lost."),
+                                   QMessageBox::NoButton,
+                                   parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setTextFormat(Qt::PlainText);
+    dialog->setInformativeText(
+        uiText("Service control is unavailable. Restart NativeDNS Service, or close this "
+               "window to keep waiting for recovery.") +
+        "\n\n" + details);
+    auto* restart =
+        dialog->addButton(uiText("Restart Service"), QMessageBox::AcceptRole);
+    restart->setObjectName("restartService");
+#else
     auto* dialog = new QMessageBox(QMessageBox::Critical,
                                    "NativeDNS",
                                    uiText("Connection to CoreHost was lost."),
@@ -130,6 +149,7 @@ QMessageBox* coreControlFailureDialog(QWidget* parent, const QString& details) {
     auto* terminate =
         dialog->addButton(uiText("Terminate application"), QMessageBox::DestructiveRole);
     terminate->setObjectName("terminateApplication");
+#endif
     auto* close = dialog->addButton(uiText("Close"), QMessageBox::RejectRole);
     close->setObjectName("closeControlError");
     dialog->setDefaultButton(close);
@@ -616,13 +636,19 @@ void showAboutDialog(QWidget* parent) {
     icon->setPixmap(QApplication::windowIcon().pixmap(64, 64));
     icon->setAlignment(Qt::AlignTop | Qt::AlignHCenter);
 
+    const QString appTitle = QString::fromLatin1(nd::build::app_name).toHtmlEscaped();
+#ifdef _WIN32
+    const QString titleHtml = "<b>" + appTitle + "</b>";
+#else
     const auto distColor = dialog.palette().color(QPalette::PlaceholderText).name();
     const auto distLabel =
         QString::fromLatin1(nd::platform::distribution_label(nd::platform::distribution_kind()))
             .toHtmlEscaped();
+    const QString titleHtml =
+        "<b>" + appTitle + "</b> <span style=\"color:" + distColor + ";\">" + distLabel + "</span>";
+#endif
     auto* description = new QLabel(
-        "<b>NativeDNS</b> <span style=\"color:" + distColor + ";\">" + distLabel + "</span><br>" +
-            uiText("Cross-platform DNS client") + "<br>Qt 6 + native C++ Core",
+        titleHtml + "<br>" + uiText("Cross-platform DNS client") + "<br>Qt 6 + native C++ Core",
         &dialog);
     description->setTextFormat(Qt::RichText);
 
@@ -659,6 +685,34 @@ void showAboutDialog(QWidget* parent) {
 }
 
 QString friendlyCoreStatus(const QString& raw) {
+#ifdef _WIN32
+    const auto parts = raw.split(' ', Qt::SkipEmptyParts);
+    if (parts.isEmpty())
+        return uiText("Service: Unknown");
+    auto value = [&](const QString& key) {
+        for (const auto& part : parts)
+            if (part.startsWith(key + '='))
+                return part.mid(key.size() + 1);
+        return QString{};
+    };
+    const auto state = parts.front();
+    if (state == "ERROR") {
+        const auto marker = raw.indexOf(" error=");
+        return marker >= 0 ? uiText("Service: Error") + " | " + raw.mid(marker + 7)
+                           : uiText("Service: Error");
+    }
+    QString stateText = state.toLower();
+    if (!stateText.isEmpty())
+        stateText[0] = stateText[0].toUpper();
+    if (state != "RUNNING")
+        return uiText(("Service: " + stateText).toUtf8().constData());
+    const QString mode =
+        value("transparent") == "1" ? uiText("Transparent") : uiText("Local proxy");
+    const QString udp = value("udp") == "1" ? uiText("Active") : uiText("Inactive");
+    const QString tcp = value("tcp") == "1" ? uiText("Active") : uiText("Inactive");
+    return uiText("Service: Running") + " | " + uiText("Mode") + ": " + mode + " | " +
+           uiText("DNS port") + ": " + value("port") + " | UDP: " + udp + " | TCP: " + tcp;
+#else
     const auto parts = raw.split(' ', Qt::SkipEmptyParts);
     if (parts.isEmpty())
         return uiText("Core: Unknown");
@@ -685,6 +739,7 @@ QString friendlyCoreStatus(const QString& raw) {
     const QString tcp = value("tcp") == "1" ? uiText("Active") : uiText("Inactive");
     return uiText("Core: Running") + " | " + uiText("Mode") + ": " + mode + " | " +
            uiText("DNS port") + ": " + value("port") + " | UDP: " + udp + " | TCP: " + tcp;
+#endif
 }
 
 void setInputValidationError(QWidget* field, bool invalid) {
@@ -2813,7 +2868,11 @@ void NativeDnsWindow::beginBackgroundStartup() {
 }
 
 void NativeDnsWindow::ensureCoreStarted() {
+#ifdef _WIN32
+    refreshStatus();
+#else
     startCore(true);
+#endif
 }
 std::filesystem::path NativeDnsWindow::configPath() const {
     return nd::platform::default_config_path();
@@ -2888,7 +2947,11 @@ void NativeDnsWindow::buildUi() {
 
     log_ = new LogPanel(this, nullptr, diagnosticLogging_);
     setCentralWidget(log_);
+#ifdef _WIN32
+    coreStatus_ = new QLabel(uiText("Service: checking..."), this);
+#else
     coreStatus_ = new QLabel(uiText("Core: starting..."), this);
+#endif
     coreStatus_->installEventFilter(this);
     statusBar()->addPermanentWidget(log_->countLabel(), 1);
     statusBar()->addPermanentWidget(coreStatus_);
@@ -2898,7 +2961,19 @@ void NativeDnsWindow::buildUi() {
     auto* import = addAction(file, "Import Configuration");
     auto* exportCfg = addAction(file, "Export Configuration");
     file->addSeparator();
+#ifdef _WIN32
+    startServiceAction_ = addAction(file, "Start Service");
+    stopServiceAction_ = addAction(file, "Stop Service");
+    restartServiceAction_ = addAction(file, "Restart Service");
+    connect(startServiceAction_, &QAction::triggered, this, [this] { startService(); });
+    connect(stopServiceAction_, &QAction::triggered, this, [this] { stopService(); });
+    connect(restartServiceAction_, &QAction::triggered, this, [this] { restartService(); });
+    updateServiceActions(false, false, false);
+    file->addSeparator();
+    auto* autostart = addAction(file, "Start GUI in tray at logon");
+#else
     auto* autostart = addAction(file, "Autostart");
+#endif
     autostart->setCheckable(true);
     autostartAction_ = autostart;
     connect(file, &QMenu::aboutToShow, this, [this] { refreshAutostartAction(); });
@@ -3162,7 +3237,14 @@ void NativeDnsWindow::buildUi() {
     trayMenu->addAction(servers);
     trayMenu->addAction(rules);
     trayMenu->addAction(serverPools);
+#ifdef _WIN32
+    trayMenu->addSeparator();
+    trayMenu->addAction(startServiceAction_);
+    trayMenu->addAction(stopServiceAction_);
+    trayMenu->addAction(restartServiceAction_);
+#else
     trayMenu->addAction(restart);
+#endif
     trayMenu->addSeparator();
     trayMenu->addAction(exit);
     tray_->setContextMenu(trayMenu);
@@ -3282,28 +3364,10 @@ void NativeDnsWindow::buildUi() {
         const bool applyEnabled = autostartNeedsRepair_ ? true : enabled;
         try {
 #ifdef _WIN32
-            // Registering a highest-privilege Scheduled Task requires elevation.
-            // Keep the Qt GUI unprivileged and elevate only the CoreHost bootstrap,
-            // which also acts as a tiny one-shot privileged helper.
-            const QString coreHost =
-                coreHostExecutable();
-            if (!QFileInfo(coreHost).isFile())
-                throw std::runtime_error("NativeDNS.CoreHost.exe is missing");
-
-            QStringList args;
             if (applyEnabled)
-                args << "--register-autostart" << qPath(configPath()) << "--gui-executable"
-                     << qPath(nd::platform::gui_entrypoint());
+                nd::enable_autostart({}, {}, nd::platform::gui_entrypoint());
             else
-                args << "--unregister-autostart";
-
-            int exitCode = -1;
-            QString launchError;
-            if (!runNativeDnsHelper(coreHost, args, true, &exitCode, &launchError))
-                throw std::runtime_error(s(launchError));
-            if (exitCode != 0)
-                throw std::runtime_error("Elevated autostart helper failed with exit code " +
-                                         std::to_string(exitCode));
+                nd::disable_autostart();
 #else
         // Linux autostart is a user-level desktop entry. Transparent CoreHost
         // elevation still happens separately through pkexec when Core starts.
@@ -3322,7 +3386,11 @@ void NativeDnsWindow::buildUi() {
 void NativeDnsWindow::attachUpdateInstaller(UpdateDialog* dialog) {
     if (!dialog)
         return;
+#ifdef _WIN32
+    dialog->setDistributionKind(nd::platform::DistributionKind::executable);
+#else
     dialog->setDistributionKind(nd::platform::distribution_kind());
+#endif
     dialog->setInstallHandler(
         [this](const ReleaseAsset&, const QString& downloadedPath, QString& error) -> bool {
 #ifdef _WIN32
@@ -3361,10 +3429,7 @@ void NativeDnsWindow::attachUpdateInstaller(UpdateDialog* dialog) {
                 return false;
             }
 
-            const auto distKind = nd::platform::distribution_kind();
-            const QString mode = distKind == nd::platform::DistributionKind::executable
-                                     ? "executable"
-                                     : "portable";
+            const QString mode = QStringLiteral("executable");
             QStringList args;
             args << "--mode" << mode << "--install-dir" << qPath(root) << "--package"
                  << downloadedPath << "--wait-pid"
@@ -3405,7 +3470,12 @@ void NativeDnsWindow::refreshAutostartAction() {
         autostartNeedsRepair_ = status.enabled && status.needs_repair;
         autostartAction_->setChecked(status.enabled);
         const char* key =
+#ifdef _WIN32
+            autostartNeedsRepair_ ? "Start GUI in tray at logon (reselect to apply)"
+                                  : "Start GUI in tray at logon";
+#else
             autostartNeedsRepair_ ? "Autostart (reselect to apply)" : "Autostart";
+#endif
         autostartAction_->setText(uiText(key));
         autostartAction_->setProperty("uiTextKey", key);
         autostartAction_->setProperty("warningIcon", autostartNeedsRepair_);
@@ -3570,9 +3640,26 @@ bool NativeDnsWindow::restartCore() {
         return true;
     }
     if (outcome->connectFailed) {
+#ifdef _WIN32
+        try {
+            const auto svc = nd::service::query_status();
+            if (!svc.installed || svc.state != nd::service::State::running) {
+                appendLocalLog(
+                    uiText("Configuration saved; it will take effect when NativeDNS Service starts."));
+                refreshStatus();
+                return true;
+            }
+        } catch (...) {
+        }
+        reloadRejected_ = true;
+        appendLocalLog(uiText("DNS configuration reload failed: ") + outcome->error, true);
+        showCriticalAlert(this, QString::fromLatin1(nd::build::app_name), outcome->error);
+        return false;
+#else
         coreLaunchPending_ = false;
         startCore(true);
         return true;
+#endif
     }
     reloadRejected_ = true;
     appendLocalLog(uiText("DNS configuration reload failed: ") + outcome->error, true);
@@ -3597,7 +3684,19 @@ void NativeDnsWindow::requestCoreRestart() {
                 if (self->exiting_)
                     return;
                 if (outcome.connectFailed) {
+#ifdef _WIN32
+                    try {
+                        const auto svc = nd::service::query_status();
+                        if (svc.installed && svc.state != nd::service::State::running)
+                            self->startService();
+                        else
+                            self->appendLocalLog(uiText("NativeDNS Service is not running."), true);
+                    } catch (const std::exception& e) {
+                        self->appendLocalLog(q(e.what()), true);
+                    }
+#else
                     self->startCore(true);
+#endif
                 } else if (!outcome.ok) {
                     self->appendLocalLog(uiText("DNS configuration reload failed: ") + outcome.error,
                                          true);
@@ -3745,6 +3844,11 @@ void NativeDnsWindow::exportConfiguration() {
 }
 
 void NativeDnsWindow::startCore(bool transparent, bool reportFailure) {
+#ifdef _WIN32
+    (void)transparent;
+    (void)reportFailure;
+    startService();
+#else
     if (exiting_)
         return;
     if (reportFailure)
@@ -3832,24 +3936,6 @@ void NativeDnsWindow::startCore(bool transparent, bool reportFailure) {
             }
             if (!success && failure.isEmpty() && !launchState->cancelled) {
                 bool launched = false;
-#ifdef _WIN32
-                if (transparent) {
-                    try {
-                        launched = nd::start_autostart_core(fsPath(helper), configuration);
-                        scheduledDebug = launched && diagnostic;
-                    } catch (const std::exception& error) {
-                        QMetaObject::invokeMethod(
-                            qApp,
-                            [self, detail = q(error.what())] {
-                                if (self)
-                                    self->appendLocalLog(
-                                        uiText("Scheduled CoreHost launch failed: ") + detail,
-                                        true);
-                            },
-                            Qt::QueuedConnection);
-                    }
-                }
-#endif
                 QString launch_error;
                 if (!launched && !launchState->cancelled)
                     launched = launchNativeDnsCore(helper, args, transparent, &launch_error);
@@ -3956,8 +4042,124 @@ void NativeDnsWindow::startCore(bool transparent, bool reportFailure) {
                 },
                 Qt::QueuedConnection);
         });
+#endif
 }
 
+void NativeDnsWindow::updateServiceActions(bool installed, bool running, bool busy) {
+    if (startServiceAction_)
+        startServiceAction_->setEnabled(installed && !running && !busy);
+    if (stopServiceAction_)
+        stopServiceAction_->setEnabled(installed && running && !busy);
+    if (restartServiceAction_)
+        restartServiceAction_->setEnabled(installed && !busy);
+}
+
+void NativeDnsWindow::startService() {
+#ifdef _WIN32
+    if (exiting_ || serviceControlPending_.exchange(true))
+        return;
+    updateServiceActions(true, false, true);
+    setStatusText(uiText("Service: starting..."));
+    appendLocalLog(uiText("Starting NativeDNS Service..."));
+    QPointer<NativeDnsWindow> self(this);
+    QThreadPool::globalInstance()->start([self] {
+        QString error;
+        try {
+            nd::service::start();
+        } catch (const std::exception& e) {
+            error = q(e.what());
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, error] {
+                if (!self)
+                    return;
+                self->serviceControlPending_ = false;
+                if (!error.isEmpty()) {
+                    self->appendLocalLog(uiText("Failed to start NativeDNS Service: ") + error,
+                                         true);
+                    showCriticalAlert(self, QString::fromLatin1(nd::build::app_name), error);
+                } else {
+                    self->appendLocalLog(uiText("NativeDNS Service started."));
+                }
+                self->refreshStatus();
+            },
+            Qt::QueuedConnection);
+    });
+#endif
+}
+
+void NativeDnsWindow::stopService() {
+#ifdef _WIN32
+    if (exiting_ || serviceControlPending_.exchange(true))
+        return;
+    updateServiceActions(true, true, true);
+    setStatusText(uiText("Service: stopping..."));
+    appendLocalLog(uiText("Stopping NativeDNS Service..."));
+    QPointer<NativeDnsWindow> self(this);
+    QThreadPool::globalInstance()->start([self] {
+        QString error;
+        try {
+            nd::service::stop();
+        } catch (const std::exception& e) {
+            error = q(e.what());
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, error] {
+                if (!self)
+                    return;
+                self->serviceControlPending_ = false;
+                if (!error.isEmpty()) {
+                    self->appendLocalLog(uiText("Failed to stop NativeDNS Service: ") + error,
+                                         true);
+                    showCriticalAlert(self, QString::fromLatin1(nd::build::app_name), error);
+                } else {
+                    self->appendLocalLog(uiText("NativeDNS Service stopped."));
+                }
+                self->refreshStatus();
+            },
+            Qt::QueuedConnection);
+    });
+#endif
+}
+
+void NativeDnsWindow::restartService() {
+#ifdef _WIN32
+    if (exiting_ || serviceControlPending_.exchange(true))
+        return;
+    updateServiceActions(true, true, true);
+    setStatusText(uiText("Service: restarting..."));
+    appendLocalLog(uiText("Restarting NativeDNS Service..."));
+    QPointer<NativeDnsWindow> self(this);
+    QThreadPool::globalInstance()->start([self] {
+        QString error;
+        try {
+            nd::service::restart();
+        } catch (const std::exception& e) {
+            error = q(e.what());
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, error] {
+                if (!self)
+                    return;
+                self->serviceControlPending_ = false;
+                if (!error.isEmpty()) {
+                    self->appendLocalLog(uiText("Failed to restart NativeDNS Service: ") + error,
+                                         true);
+                    showCriticalAlert(self, QString::fromLatin1(nd::build::app_name), error);
+                } else {
+                    self->appendLocalLog(uiText("NativeDNS Service restarted."));
+                }
+                self->refreshStatus();
+            },
+            Qt::QueuedConnection);
+    });
+#endif
+}
+
+#ifndef _WIN32
 namespace {
 bool waitForCoreShutdown(int timeoutMs) {
     QElapsedTimer timer;
@@ -4030,6 +4232,7 @@ bool requestCoreShutdown(const std::shared_ptr<LaunchState>& launchState) {
     return false;
 }
 } // namespace
+#endif
 
 bool NativeDnsWindow::shutdownCoreForExit() {
     if (coreShutdownAttempted_)
@@ -4038,8 +4241,15 @@ bool NativeDnsWindow::shutdownCoreForExit() {
     statusTimer_.stop();
     logTimer_.stop();
     coreLaunchPending_ = false;
+#ifdef _WIN32
+    // Windows uses a persistent background Windows Service (YogaDNS model):
+    // exiting the GUI never terminates NativeDNS Service.
+    coreShutdownAttempted_ = true;
+    return true;
+#else
     coreShutdownAttempted_ = requestCoreShutdown(coreLaunchState_);
     return coreShutdownAttempted_;
+#endif
 }
 
 void NativeDnsWindow::syncTrayAvailability() {
@@ -4079,7 +4289,9 @@ void NativeDnsWindow::openCoreControlFailureDialog(const QString& details) {
             "\n" + q(nd::platform::system_summary()));
     coreControlDialog_ = dialog;
     connect(dialog, &QMessageBox::buttonClicked, this, [this](QAbstractButton* button) {
-        if (button->objectName() == "terminateApplication")
+        if (button->objectName() == "restartService")
+            restartService();
+        else if (button->objectName() == "terminateApplication")
             exitApplication(true);
     });
     connect(dialog, &QObject::destroyed, this, [this] {
@@ -4105,7 +4317,11 @@ void NativeDnsWindow::showCoreControlFailure(const QString& details) {
         pendingCoreFailureDetails_ = details;
         pendingTrayAction_ = PendingTrayAction::open_core_error;
         tray_->showMessage(QString::fromLatin1(nd::build::app_name),
+#ifdef _WIN32
+                           uiText("Connection to NativeDNS Service was lost."),
+#else
                            uiText("Connection to CoreHost was lost."),
+#endif
                            QSystemTrayIcon::Warning,
                            8000);
         return;
@@ -4122,6 +4338,15 @@ void NativeDnsWindow::exitApplication(bool force) {
     coreLaunchState_->cancelled = true;
     statusTimer_.stop();
     logTimer_.stop();
+#ifdef _WIN32
+    (void)force;
+    coreShutdownAttempted_ = true;
+    *exitConfirmed_ = true;
+    hide();
+    if (tray_)
+        tray_->hide();
+    QCoreApplication::quit();
+#else
     setStatusText(force ? uiText("Core: terminating...") : uiText("Core: shutting down..."));
     const auto executable = coreHostExecutable();
     const auto launchState = coreLaunchState_;
@@ -4221,6 +4446,7 @@ void NativeDnsWindow::exitApplication(bool force) {
             },
             Qt::QueuedConnection);
     });
+#endif
 }
 
 void NativeDnsWindow::refreshStatus() {
@@ -4235,6 +4461,37 @@ void NativeDnsWindow::refreshStatus() {
         const auto network = probeNetwork(reachability);
         QString status, diagnostics;
         bool failed = false, processAlive = false;
+#ifdef _WIN32
+        nd::service::Status serviceStatus;
+        try {
+            serviceStatus = nd::service::query_status();
+        } catch (const std::exception& error) {
+            serviceStatus.installed = false;
+            serviceStatus.state = nd::service::State::unknown;
+            serviceStatus.detail = error.what();
+        }
+        processAlive = serviceStatus.state == nd::service::State::running;
+        if (processAlive) {
+            try {
+                const auto response = readCoreStatus();
+                if (response.status)
+                    throw std::runtime_error(response.payload);
+                status = q(response.payload);
+            } catch (const std::exception& error) {
+                failed = true;
+                const auto* coreError = dynamic_cast<const nd::Error*>(&error);
+                diagnostics = QDateTime::currentDateTime().toString(Qt::ISODateWithMs) + "\n" +
+                              q(nd::core_pipe_name) + "\n" +
+                              (coreError ? q(coreError->code) + ": " : QString{}) +
+                              q(error.what());
+                diagnostics += QString("\nService=%1 state=%2 pid=%3")
+                                   .arg(QString::fromLatin1(nd::build::service_name))
+                                   .arg(QString::fromLatin1(
+                                       nd::service::state_name(serviceStatus.state)))
+                                   .arg(serviceStatus.pid);
+            }
+        }
+#else
         try {
             const auto response = readCoreStatus();
             if (response.status)
@@ -4279,12 +4536,16 @@ void NativeDnsWindow::refreshStatus() {
                 diagnostics += "\n" + q(processError.what());
             }
         }
+#endif
         QMetaObject::invokeMethod(
             qApp,
             [self,
              network = std::move(network),
              status = std::move(status),
              diagnostics = std::move(diagnostics),
+#ifdef _WIN32
+             serviceStatus,
+#endif
              failed,
              processAlive,
              pollGeneration] {
@@ -4306,6 +4567,11 @@ void NativeDnsWindow::refreshStatus() {
                             self->refreshStatus();
                     });
                 self->syncTrayAvailability();
+#ifdef _WIN32
+                self->updateServiceActions(serviceStatus.installed,
+                                           serviceStatus.state == nd::service::State::running,
+                                           self->serviceControlPending_);
+#endif
                 const qint64 nowWallMs = QDateTime::currentMSecsSinceEpoch();
                 if (self->lastStatusPollWallMs_ > 0 &&
                     (nowWallMs - self->lastStatusPollWallMs_) > 5000) {
@@ -4340,6 +4606,101 @@ void NativeDnsWindow::refreshStatus() {
                     self->networkErrorLogged_ = false;
                     self->appendLocalLog(uiText("Internet connection restored."));
                 }
+#ifdef _WIN32
+                if (self->serviceControlPending_)
+                    return;
+                if (!serviceStatus.installed) {
+                    self->coreHealthyTimer_.invalidate();
+                    self->coreFailureTimer_.invalidate();
+                    self->failedCorePolls_ = 0;
+                    self->pendingCoreFailureDetails_.clear();
+                    self->setStatusText(
+                        uiText("Service: Not installed") +
+                            (available ? QString{} : " | " + uiText("Offline")),
+                        !available,
+                        serviceStatus.detail.empty() ? QString{} : q(serviceStatus.detail));
+                    return;
+                }
+                if (serviceStatus.state == nd::service::State::stopped) {
+                    self->coreHealthyTimer_.invalidate();
+                    self->coreFailureTimer_.invalidate();
+                    self->failedCorePolls_ = 0;
+                    self->pendingCoreFailureDetails_.clear();
+                    if (self->pendingTrayAction_ == PendingTrayAction::open_core_error)
+                        self->pendingTrayAction_ = PendingTrayAction::none;
+                    self->setStatusText(
+                        uiText("Service: Stopped") +
+                            (available ? QString{} : " | " + uiText("Offline")),
+                        !available);
+                    return;
+                }
+                if (serviceStatus.state == nd::service::State::start_pending) {
+                    self->coreHealthyTimer_.invalidate();
+                    self->coreFailureTimer_.invalidate();
+                    self->failedCorePolls_ = 0;
+                    self->setStatusText(uiText("Service: starting..."));
+                    return;
+                }
+                if (serviceStatus.state == nd::service::State::stop_pending) {
+                    self->coreHealthyTimer_.invalidate();
+                    self->coreFailureTimer_.invalidate();
+                    self->failedCorePolls_ = 0;
+                    self->setStatusText(uiText("Service: stopping..."));
+                    return;
+                }
+                if (serviceStatus.state != nd::service::State::running) {
+                    self->coreHealthyTimer_.invalidate();
+                    self->setStatusText(uiText("Service: Unknown"), true);
+                    return;
+                }
+                if (!failed) {
+                    self->failedCorePolls_ = 0;
+                    self->coreFailureTimer_.invalidate();
+                    self->lastCoreStatus_ = status;
+                    self->lastCoreContact_ =
+                        QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
+                    if (status.startsWith("ERROR") && !inResumeGrace)
+                        self->showCoreControlFailure(status);
+                    if (status.startsWith("RUNNING")) {
+                        self->pendingCoreFailureDetails_.clear();
+                        if (self->pendingTrayAction_ == PendingTrayAction::open_core_error)
+                            self->pendingTrayAction_ = PendingTrayAction::none;
+                        if (!self->coreHealthyTimer_.isValid())
+                            self->coreHealthyTimer_.start();
+                        if (self->coreHealthyTimer_.elapsed() >= 30000 && !self->coreControlDialog_)
+                            self->coreControlErrorLogged_ = false;
+                    } else {
+                        self->coreHealthyTimer_.invalidate();
+                    }
+                    const bool degraded = status.contains("verification=DEGRADED");
+                    const bool isError = status.startsWith("ERROR");
+                    QStringList tips;
+                    if (degraded) {
+                        tips << uiText("Interception degraded: transparent DNS capture or packet delivery reported errors.\nWhat to do: open Diagnostics -> Interception Diagnostics and click \"Run safe interception test\", check for conflicting VPN/firewall software, or click Restart.");
+                    }
+                    if (!available) {
+                        tips << uiText("Offline: no active external network connection was detected.\nWhat to do: check your network adapter, Wi-Fi/Ethernet, or VPN connection. NativeDNS Service remains running and will resume DNS resolution automatically when connectivity returns.");
+                    }
+                    if (isError) {
+                        tips << uiText("Service error: DNS interception backend reported an error.\nWhat to do: open Diagnostics -> Interception Diagnostics for details or click Restart Service.");
+                    }
+                    self->setStatusText(friendlyCoreStatus(status) +
+                                            (degraded ? " | " + uiText("Interception degraded")
+                                                      : QString{}) +
+                                            (available ? QString{} : " | " + uiText("Offline")),
+                                        isError || degraded || !available,
+                                        tips.join("\n\n"));
+                } else {
+                    self->coreHealthyTimer_.invalidate();
+                    self->setStatusText(uiText("Service: control unavailable"), true);
+                    ++self->failedCorePolls_;
+                    if (!inResumeGrace && self->failedCorePolls_ >= 3 &&
+                        self->coreFailureTimer_.elapsed() >= 10000)
+                        self->showCoreControlFailure(diagnostics);
+                }
+                (void)networkChanged;
+                (void)processAlive;
+#else
                 if (!failed) {
                     self->coreLaunchState_->issued = false;
                     self->failedCorePolls_ = 0;
@@ -4426,6 +4787,7 @@ void NativeDnsWindow::refreshStatus() {
                         self->showCoreControlFailure(diagnostics);
                     }
                 }
+#endif
             },
             Qt::QueuedConnection);
     });

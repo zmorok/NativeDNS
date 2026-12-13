@@ -60,6 +60,10 @@ private:
     void importConfiguration();
     void exportConfiguration();
     void startCore(bool transparent = true, bool reportFailure = true);
+    void startService();
+    void stopService();
+    void restartService();
+    void updateServiceActions(bool installed, bool running, bool busy);
     bool shutdownCoreForExit();
     void exitApplication(bool force = false);
     void syncTrayAvailability();
@@ -81,6 +85,9 @@ private:
     QSystemTrayIcon* tray_ = nullptr;
     QAction* hideToTrayAction_ = nullptr;
     QAction* autostartAction_ = nullptr;
+    QAction* startServiceAction_ = nullptr;
+    QAction* stopServiceAction_ = nullptr;
+    QAction* restartServiceAction_ = nullptr;
     QAction* prepareSystemDnsAction_ = nullptr;
     QPointer<UpdateDialog> updateDialog_;
     QPointer<QMessageBox> coreControlDialog_;
@@ -112,6 +119,7 @@ private:
     unsigned failedCorePolls_ = 0, automaticRestarts_ = 0;
     std::atomic_bool coreStartOperationPending_ = false;
     std::atomic_bool restartOperationPending_ = false;
+    std::atomic_bool serviceControlPending_ = false;
     struct CoreLaunchState {
         std::atomic_bool cancelled = false, pending = false, issued = false;
     };
