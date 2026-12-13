@@ -16,4 +16,5 @@ void disable_autostart();
 AutostartStatus autostart_status();
 bool start_autostart_core(const std::filesystem::path& executable,
                           const std::filesystem::path& config);
+void cleanup_legacy_scheduled_tasks();
 } // namespace nd

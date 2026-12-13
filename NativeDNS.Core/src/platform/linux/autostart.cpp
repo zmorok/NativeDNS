@@ -93,4 +93,7 @@ AutostartStatus autostart_status() {
 bool start_autostart_core(const std::filesystem::path&, const std::filesystem::path&) {
     return false;
 }
+
+void cleanup_legacy_scheduled_tasks() {
+}
 } // namespace nd

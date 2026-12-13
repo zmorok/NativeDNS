@@ -2,6 +2,7 @@
 #include <nativedns/build_identity.hpp>
 #include <nativedns/platform.hpp>
 #include <nativedns/autostart.hpp>
+#include <nativedns/service.hpp>
 #include <iostream>
 #include <charconv>
 #include <algorithm>
@@ -32,6 +33,10 @@ nd::Server default_original() {
 
 void usage() {
     std::cout << "NativeDNSCoreHost --config <file> [--transparent] [--port N] [--diagnostics]\n"
+              << "NativeDNSCoreHost --service [--config <file>] [--diagnostics]\n"
+              << "NativeDNSCoreHost --install-service [--config <file>] | --uninstall-service\n"
+              << "NativeDNSCoreHost --start-service | --stop-service | --service-status\n"
+              << "NativeDNSCoreHost --migrate-config [LEGACY_USER_DIR] | --cleanup-legacy-tasks\n"
               << "NativeDNSCoreHost --register-autostart <config> [--gui-executable <file>]\n"
               << "NativeDNSCoreHost --unregister-autostart\n";
 }
@@ -58,6 +63,13 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
         bool unregister_autostart = false;
         bool migrate_config = false;
         bool has_migrate_legacy_dir = false;
+        bool run_as_service = false;
+        bool install_service = false;
+        bool uninstall_service = false;
+        bool start_service = false;
+        bool stop_service = false;
+        bool service_status = false;
+        bool cleanup_legacy_tasks = false;
         std::filesystem::path migrate_legacy_dir;
         nd::platform::ProcessIdentity force_target;
         uint16_t port = 0;
@@ -102,6 +114,20 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
                     migrate_legacy_dir = nd::platform::path_from_utf8(argv[++i]);
                     has_migrate_legacy_dir = true;
                 }
+            } else if (arg == "--service") {
+                run_as_service = true;
+            } else if (arg == "--install-service") {
+                install_service = true;
+            } else if (arg == "--uninstall-service") {
+                uninstall_service = true;
+            } else if (arg == "--start-service") {
+                start_service = true;
+            } else if (arg == "--stop-service") {
+                stop_service = true;
+            } else if (arg == "--service-status") {
+                service_status = true;
+            } else if (arg == "--cleanup-legacy-tasks") {
+                cleanup_legacy_tasks = true;
             } else if (arg == "--help") {
                 usage();
                 return 0;
@@ -151,6 +177,37 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
                           << nd::platform::path_to_utf8(target) << '\n';
             }
             return 0;
+        }
+        if (cleanup_legacy_tasks) {
+            nd::cleanup_legacy_scheduled_tasks();
+            return 0;
+        }
+        if (service_status) {
+            const auto st = nd::service::query_status();
+            std::cout << "installed=" << (st.installed ? 1 : 0)
+                      << " state=" << nd::service::state_name(st.state) << " pid=" << st.pid << '\n';
+            return 0;
+        }
+        if (install_service) {
+            const auto target_cfg =
+                config_path.empty() ? nd::platform::default_config_path() : config_path;
+            nd::service::install(nd::platform::core_host_executable(), target_cfg);
+            return 0;
+        }
+        if (uninstall_service) {
+            nd::service::uninstall();
+            return 0;
+        }
+        if (start_service) {
+            nd::service::start();
+            return 0;
+        }
+        if (stop_service) {
+            nd::service::stop();
+            return 0;
+        }
+        if (run_as_service) {
+            return nd::service::run_service_dispatcher(config_path, diagnostic_logging);
         }
 
         nd::platform::ProcessInstanceLock instanceLock(nd::core_instance_name,

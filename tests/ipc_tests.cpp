@@ -3,6 +3,7 @@
 #include <nativedns/dns.hpp>
 #include <nativedns/platform.hpp>
 #include <nativedns/network_preflight.hpp>
+#include <nativedns/service.hpp>
 #include <nativedns/detail/fault_injection.hpp>
 #include <future>
 #include <iostream>
@@ -15,6 +16,7 @@
 #include <algorithm>
 #ifdef _WIN32
 #include <windows.h>
+#include <sddl.h>
 #endif
 
 namespace {
@@ -626,6 +628,21 @@ int main() {
         std::filesystem::remove(config_backup);
         std::error_code cleanup_error;
         std::filesystem::remove(log_directory, cleanup_error);
+
+        const auto svc_status = nd::service::query_status();
+#ifdef _WIN32
+        check(nd::service::supported(), "Windows service backend must report supported");
+        (void)svc_status;
+        const std::wstring sddl = nd::widen(nd::service::service_security_descriptor_sddl());
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        check(ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                  sddl.c_str(), SDDL_REVISION_1, &sd, nullptr) != FALSE,
+              "Service SDDL descriptor must parse");
+        LocalFree(sd);
+#else
+        check(!nd::service::supported() && !svc_status.installed,
+              "Linux service stub reports unsupported and not installed");
+#endif
         std::cout << "cross-platform IPC protocol tests passed\n";
         return 0;
     } catch (const std::exception& error) {

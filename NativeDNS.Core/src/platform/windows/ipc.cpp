@@ -159,7 +159,7 @@ bool async_transfer(
     }
     return true;
 }
-PSECURITY_DESCRIPTOR current_user_descriptor() {
+PSECURITY_DESCRIPTOR pipe_security_descriptor() {
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
         throw Error("IPC_SECURITY", "Cannot open process token");
@@ -171,11 +171,18 @@ PSECURITY_DESCRIPTOR current_user_descriptor() {
         throw Error("IPC_SECURITY", "Cannot read user token");
     }
     CloseHandle(token);
-    wchar_t* sid = nullptr;
-    if (!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid, &sid))
-        throw Error("IPC_SECURITY", "Cannot format user SID");
-    const std::wstring sddl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")";
-    LocalFree(sid);
+    PSID user_sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
+    std::wstring sddl = L"D:P(A;;GA;;;SY)(A;;GA;;;BA)";
+    if (IsWellKnownSid(user_sid, WinLocalSystemSid)) {
+        // Service runs in Session 0 as LocalSystem; allow local interactive desktop clients.
+        sddl += L"(A;;GRGW;;;IU)";
+    } else {
+        wchar_t* sid = nullptr;
+        if (!ConvertSidToStringSidW(user_sid, &sid))
+            throw Error("IPC_SECURITY", "Cannot format user SID");
+        sddl += L"(A;;GA;;;" + std::wstring(sid) + L")";
+        LocalFree(sid);
+    }
     PSECURITY_DESCRIPTOR descriptor = nullptr;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr))
@@ -194,7 +201,8 @@ PipeServer::~PipeServer() {
 void PipeServer::start() {
     if (running_.exchange(true))
         throw Error("IPC_LIFECYCLE", "Pipe server already running");
-    owner_ = std::make_unique<platform::ProcessInstanceLock>(owner_name(name_));
+    owner_ = std::make_unique<platform::ProcessInstanceLock>(
+        owner_name(name_), platform::InstanceScope::machine);
     if (!owner_->acquired()) {
         owner_.reset();
         running_ = false;
@@ -254,7 +262,7 @@ void PipeServer::run() {
     try {
         if (!worker_available.value)
             throw Error("IPC_IO", "Cannot create IPC worker event");
-        descriptor = current_user_descriptor();
+        descriptor = pipe_security_descriptor();
         SECURITY_ATTRIBUTES attributes{sizeof(attributes), descriptor, FALSE};
         workers.start(max_workers, max_workers);
         bool startup_signaled = false;

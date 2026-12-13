@@ -1,5 +1,6 @@
 #include <nativedns/config.hpp>
 #include <nativedns/autostart.hpp>
+#include <nativedns/service.hpp>
 #include <nativedns/dns.hpp>
 #include <nativedns/router.hpp>
 #include <nativedns/interception.hpp>
@@ -39,6 +40,7 @@ void usage() {
            "  nativednsctl resolve CONFIG HOST ORIGINAL_IP [ORIGINAL_PORT] [--type A|AAAA|HTTPS]\n"
            "  nativednsctl serve CONFIG ORIGINAL_IP [LOCAL_PORT]\n"
            "  nativednsctl autostart status|enable COREHOST CONFIG|disable\n"
+           "  nativednsctl service status|start|stop|restart\n"
            "  nativednsctl network restore\n";
 }
 } // namespace
@@ -168,6 +170,32 @@ int run_cli(int argc, char** native_argv, bool use_utf8_argv) {
                 return 0;
             }
             throw nd::Error("COMMAND", "Invalid autostart command");
+        }
+        if (argc == 3 && std::string(argv[1]) == "service") {
+            const std::string cmd = argv[2];
+            if (cmd == "status") {
+                const auto st = nd::service::query_status();
+                std::cout << "installed=" << (st.installed ? 1 : 0)
+                          << " state=" << nd::service::state_name(st.state) << " pid=" << st.pid
+                          << '\n';
+                return 0;
+            }
+            if (cmd == "start") {
+                nd::service::start();
+                std::cout << "STARTED\n";
+                return 0;
+            }
+            if (cmd == "stop") {
+                nd::service::stop();
+                std::cout << "STOPPED\n";
+                return 0;
+            }
+            if (cmd == "restart") {
+                nd::service::restart();
+                std::cout << "RESTARTED\n";
+                return 0;
+            }
+            throw nd::Error("COMMAND", "Invalid service command");
         }
         if (argc == 3 && std::string(argv[1]) == "network" && std::string(argv[2]) == "restore") {
             auto preparation = nd::platform::make_network_preparation();

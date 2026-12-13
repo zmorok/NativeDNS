@@ -48,6 +48,7 @@ if(WIN32)
     src/platform/windows/interception_factory.cpp
     src/platform/windows/ipc.cpp
     src/platform/windows/autostart.cpp
+    src/platform/windows/service.cpp
   )
 else()
   set(NATIVEDNS_CORE_PLATFORM_SOURCES
@@ -60,6 +61,7 @@ else()
     src/platform/linux/linux_interception.cpp
     src/platform/linux/ipc.cpp
     src/platform/linux/autostart.cpp
+    src/platform/linux/service.cpp
   )
 endif()
 
