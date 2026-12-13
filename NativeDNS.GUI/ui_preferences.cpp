@@ -480,7 +480,13 @@ constexpr std::array translations{
     Translation{"DNS port", "Порт DNS"},
     Translation{"UDP", "UDP"},
     Translation{"TCP", "TCP"},
-    Translation{"Anonymized DNSCrypt", "Анонимизированный DNSCrypt"}};
+    Translation{"Anonymized DNSCrypt", "Анонимизированный DNSCrypt"},
+    Translation{"A new NativeDNS version (%1) is available.",
+                "Доступна новая версия NativeDNS (%1)."},
+    Translation{"A new NativeDNS version (%1) is available. Open Help -> Check for updates.",
+                "Доступна новая версия NativeDNS (%1). Откройте Справка -> Проверить обновления."},
+    Translation{"The desktop system tray is not available.",
+                "Системный трей рабочего стола недоступен."}};
 class NativeDnsStyle final : public QProxyStyle {
 public:
     NativeDnsStyle() : QProxyStyle(QStyleFactory::create("Fusion")) {

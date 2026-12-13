@@ -1,4 +1,5 @@
 #include "qt_app.hpp"
+#include "gui_lifecycle_log.hpp"
 #include "update_checker.hpp"
 #include "toolbar_button.hpp"
 #include "bounded_table_header.hpp"
@@ -40,6 +41,7 @@
 #include <QGuiApplication>
 #include <QHeaderView>
 #include <QHelpEvent>
+#include <QHideEvent>
 #include <QIcon>
 #include <QInputDialog>
 #include <QIntValidator>
@@ -60,6 +62,7 @@
 #include <QResizeEvent>
 #include <QScreen>
 #include <QScrollBar>
+#include <QShowEvent>
 #include <QStandardPaths>
 #include <QStatusBar>
 #include <QStyledItemDelegate>
@@ -119,7 +122,6 @@ QMessageBox* coreControlFailureDialog(QWidget* parent, const QString& details) {
                                    parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setTextFormat(Qt::PlainText);
-    dialog->setWindowFlag(Qt::WindowStaysOnTopHint, true);
     dialog->setInformativeText(
         uiText("Core control is unavailable. Terminate NativeDNS and CoreHost, or close this "
                "window to keep waiting for recovery.") +
@@ -2701,8 +2703,9 @@ private:
 } // namespace
 
 NativeDnsWindow::NativeDnsWindow(bool background, bool diagnostic_logging)
-    : diagnosticLogging_(diagnostic_logging) {
-    (void)background;
+    : diagnosticLogging_(diagnostic_logging), backgroundLaunch_(background) {
+    if (backgroundLaunch_)
+        setSuppressAutoActivate(*this, true);
     loadConfiguration();
     buildUi();
     if (diagnosticLogging_) {
@@ -2716,7 +2719,29 @@ NativeDnsWindow::NativeDnsWindow(bool background, bool diagnostic_logging)
     networkSignature_ = initialNetwork.signature;
     connect(&statusTimer_, &QTimer::timeout, this, [this] { refreshStatus(); });
     connect(&logTimer_, &QTimer::timeout, this, [this] { refreshLogs(); });
+    connect(&trayStartupTimer_, &QTimer::timeout, this, [this] {
+        syncTrayAvailability();
+        if (hasSystemTray()) {
+            trayStartupTimer_.stop();
+            appendGuiLifecycleLog(
+                QStringLiteral("TRAY_READY"),
+                QStringLiteral("elapsed_ms=%1").arg(trayWaitTimer_.elapsed()));
+            return;
+        }
+        if (isVisible()) {
+            trayStartupTimer_.stop();
+            return;
+        }
+        if (trayWaitTimer_.elapsed() >= 15000) {
+            trayStartupTimer_.stop();
+            appendGuiLifecycleLog(
+                QStringLiteral("TRAY_TIMEOUT_FALLBACK"),
+                QStringLiteral("elapsed_ms=%1").arg(trayWaitTimer_.elapsed()));
+            showAndActivate(QStringLiteral("startup_no_tray_timeout"));
+        }
+    });
     connect(qApp, &QCoreApplication::aboutToQuit, this, [this] {
+        trayStartupTimer_.stop();
         if (updateDialog_)
             updateDialog_->reject();
         shutdownCoreForExit();
@@ -2734,15 +2759,56 @@ NativeDnsWindow::NativeDnsWindow(bool background, bool diagnostic_logging)
         auto* dialog = new UpdateDialog(QCoreApplication::applicationVersion(), this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
         attachUpdateInstaller(dialog);
+        dialog->setStartupUpdateAvailableHandler([this](const QString& version) {
+            appendGuiLifecycleLog(QStringLiteral("UPDATE_FOUND_BACKGROUND"),
+                                  QStringLiteral("version=%1").arg(version));
+            appendLocalLog(
+                uiText("A new NativeDNS version (%1) is available. Open Help -> Check for updates.")
+                    .arg(version));
+            if (hasSystemTray()) {
+                pendingTrayAction_ = PendingTrayAction::open_update;
+                tray_->showMessage(
+                    QStringLiteral("NativeDNS"),
+                    uiText("A new NativeDNS version (%1) is available.").arg(version),
+                    QSystemTrayIcon::Information,
+                    6000);
+            }
+        });
         updateDialog_ = dialog;
         dialog->checkOnStart();
     });
 }
 
 NativeDnsWindow::~NativeDnsWindow() {
+    trayStartupTimer_.stop();
     shutdownCoreForExit();
     if (tray_)
         tray_->hide();
+}
+
+void NativeDnsWindow::beginBackgroundStartup() {
+    const QString args = QCoreApplication::instance()
+                             ? QCoreApplication::instance()->arguments().join(QLatin1Char(' '))
+                             : QString{};
+    appendGuiLifecycleLog(
+        QStringLiteral("GUI_START"),
+        QStringLiteral("background=%1 diagnostics=%2 tray_available=%3 hide_to_tray_pref=%4 args=%5")
+            .arg(backgroundLaunch_ ? 1 : 0)
+            .arg(diagnosticLogging_ ? 1 : 0)
+            .arg(hasSystemTray() ? 1 : 0)
+            .arg(hideToTrayPreference_ ? 1 : 0)
+            .arg(args));
+    if (!backgroundLaunch_) {
+        showAndActivate(QStringLiteral("startup_foreground"));
+        return;
+    }
+    if (hasSystemTray()) {
+        return;
+    }
+    appendGuiLifecycleLog(QStringLiteral("TRAY_WAIT_START"),
+                          QStringLiteral("max_wait_ms=15000"));
+    trayWaitTimer_.restart();
+    trayStartupTimer_.start(250);
 }
 
 void NativeDnsWindow::ensureCoreStarted() {
@@ -2752,8 +2818,42 @@ std::filesystem::path NativeDnsWindow::configPath() const {
     return nd::platform::user_config_directory() / "NativeDNS.xml";
 }
 
-void NativeDnsWindow::showAndActivate() {
+void NativeDnsWindow::showAndActivate(const QString& reason) {
+    trayStartupTimer_.stop();
+    appendGuiLifecycleLog(
+        QStringLiteral("WINDOW_SHOW_REQUESTED"),
+        QStringLiteral("reason=%1 visible_before=%2 minimized_before=%3 tray_available=%4")
+            .arg(reason)
+            .arg(isVisible() ? 1 : 0)
+            .arg(isMinimized() ? 1 : 0)
+            .arg(hasSystemTray() ? 1 : 0));
+    if (pendingTrayAction_ == PendingTrayAction::open_core_error &&
+        reason != QStringLiteral("tray_notification")) {
+        pendingTrayAction_ = PendingTrayAction::none;
+    }
+    explicitShowInProgress_ = true;
+    setSuppressAutoActivate(*this, false);
     activateApplicationWindow(*this);
+    explicitShowInProgress_ = false;
+}
+
+void NativeDnsWindow::showEvent(QShowEvent* event) {
+    QMainWindow::showEvent(event);
+    if (!explicitShowInProgress_) {
+        appendGuiLifecycleLog(
+            QStringLiteral("WINDOW_UNEXPECTED_SHOW"),
+            QStringLiteral("spontaneous=%1 visible=%2 tray_available=%3 background_launch=%4")
+                .arg(event && event->spontaneous() ? 1 : 0)
+                .arg(isVisible() ? 1 : 0)
+                .arg(hasSystemTray() ? 1 : 0)
+                .arg(backgroundLaunch_ ? 1 : 0));
+    }
+}
+
+void NativeDnsWindow::hideEvent(QHideEvent* event) {
+    QMainWindow::hideEvent(event);
+    if (hideToTray_ && trayAvailable_)
+        setSuppressAutoActivate(*this, true);
 }
 
 bool NativeDnsWindow::hasSystemTray() const {
@@ -2961,7 +3061,8 @@ void NativeDnsWindow::buildUi() {
     });
 
     QSettings uiSettings;
-    hideToTray_ = uiSettings.value("ui/hideToTray", true).toBool();
+    hideToTrayPreference_ = uiSettings.value("ui/hideToTray", true).toBool();
+    hideToTray_ = hideToTrayPreference_;
     darkTheme_ = uiSettings.value("ui/darkTheme", false).toBool();
 
     auto* language = addSubMenu(viewMenu, "Language");
@@ -3075,9 +3176,26 @@ void NativeDnsWindow::buildUi() {
     connect(
         tray_, &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
             if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick)
-                showAndActivate();
+                showAndActivate(QStringLiteral("tray_click"));
         });
-    connect(open, &QAction::triggered, this, [this] { showAndActivate(); });
+    connect(tray_, &QSystemTrayIcon::messageClicked, this, [this] {
+        const auto action = pendingTrayAction_;
+        pendingTrayAction_ = PendingTrayAction::none;
+        if (action == PendingTrayAction::open_update) {
+            if (updateDialog_) {
+                updateDialog_->showForManualCheck();
+            } else {
+                showAndActivate(QStringLiteral("tray_notification_update"));
+            }
+        } else if (action == PendingTrayAction::open_core_error) {
+            showAndActivate(QStringLiteral("tray_notification"));
+            if (!pendingCoreFailureDetails_.isEmpty() && !coreControlDialog_)
+                openCoreControlFailureDialog(pendingCoreFailureDetails_);
+        }
+    });
+    connect(open, &QAction::triggered, this, [this] {
+        showAndActivate(QStringLiteral("tray_menu_open"));
+    });
     connect(english, &QAction::triggered, this, [this] {
         setUiLanguage(UiLanguage::english);
         QSettings().setValue("ui/language", "en");
@@ -3138,6 +3256,7 @@ void NativeDnsWindow::buildUi() {
             hideToTrayAction_->setChecked(false);
             return;
         }
+        hideToTrayPreference_ = enabled;
         hideToTray_ = enabled;
         QSettings settings;
         settings.setValue("ui/hideToTray", enabled);
@@ -3249,8 +3368,13 @@ void NativeDnsWindow::attachUpdateInstaller(UpdateDialog* dialog) {
                  << downloadedPath << "--wait-pid"
                  << QString::number(QCoreApplication::applicationPid()) << "--lang"
                  << (uiLanguage() == UiLanguage::russian ? "ru" : "en") << "--cleanup-package";
+            QStringList relaunchArgs;
+            if (!isVisible())
+                relaunchArgs << "--background";
             if (diagnosticLogging_)
-                args << "--relaunch-args" << "--diagnostics";
+                relaunchArgs << "--diagnostics";
+            if (!relaunchArgs.isEmpty())
+                args << "--relaunch-args" << relaunchArgs.join(QLatin1Char(' '));
 
             if (!QProcess::startDetached(qPath(updaterCopy), args, qPath(stagingDir))) {
                 std::filesystem::remove_all(stagingDir, ec);
@@ -3907,11 +4031,35 @@ bool NativeDnsWindow::shutdownCoreForExit() {
     return coreShutdownAttempted_;
 }
 
-void NativeDnsWindow::showCoreControlFailure(const QString& details) {
-    if (exiting_ || coreControlErrorLogged_ || coreControlDialog_)
+void NativeDnsWindow::syncTrayAvailability() {
+    if (!tray_ || !hideToTrayAction_)
         return;
-    coreControlErrorLogged_ = true;
-    appendLocalLog(uiText("Connection to CoreHost was lost.") + " " + details, true);
+    const bool trayNow = QSystemTrayIcon::isSystemTrayAvailable();
+    if (trayNow == trayAvailable_)
+        return;
+    trayAvailable_ = trayNow;
+    appendGuiLifecycleLog(QStringLiteral("TRAY_STATE_CHANGED"),
+                          QStringLiteral("available=%1").arg(trayAvailable_ ? 1 : 0));
+    if (trayAvailable_) {
+        tray_->show();
+        hideToTray_ = hideToTrayPreference_;
+        QSignalBlocker blocker(hideToTrayAction_);
+        hideToTrayAction_->setChecked(hideToTray_);
+        hideToTrayAction_->setEnabled(true);
+        hideToTrayAction_->setToolTip(QString());
+    } else {
+        tray_->hide();
+        hideToTray_ = false;
+        QSignalBlocker blocker(hideToTrayAction_);
+        hideToTrayAction_->setChecked(false);
+        hideToTrayAction_->setEnabled(false);
+        hideToTrayAction_->setToolTip(uiText("The desktop system tray is not available."));
+    }
+}
+
+void NativeDnsWindow::openCoreControlFailureDialog(const QString& details) {
+    if (exiting_ || coreControlDialog_)
+        return;
     auto* dialog = coreControlFailureDialog(
         this,
         details + "\n" + uiText("Last CoreHost response:") + " " +
@@ -3930,6 +4078,28 @@ void NativeDnsWindow::showCoreControlFailure(const QString& details) {
     dialog->show();
     activateApplicationWindow(*dialog);
     QApplication::alert(dialog);
+}
+
+void NativeDnsWindow::showCoreControlFailure(const QString& details) {
+    if (exiting_ || coreControlErrorLogged_ || coreControlDialog_)
+        return;
+    coreControlErrorLogged_ = true;
+    appendLocalLog(uiText("Connection to CoreHost was lost.") + " " + details, true);
+    appendGuiLifecycleLog(
+        QStringLiteral("CORE_CONTROL_FAILURE"),
+        QStringLiteral("window_visible=%1 tray_available=%2")
+            .arg(isVisible() ? 1 : 0)
+            .arg(hasSystemTray() ? 1 : 0));
+    if (!isVisible() && hasSystemTray()) {
+        pendingCoreFailureDetails_ = details;
+        pendingTrayAction_ = PendingTrayAction::open_core_error;
+        tray_->showMessage(QStringLiteral("NativeDNS"),
+                           uiText("Connection to CoreHost was lost."),
+                           QSystemTrayIcon::Warning,
+                           8000);
+        return;
+    }
+    openCoreControlFailureDialog(details);
 }
 
 void NativeDnsWindow::exitApplication(bool force) {
@@ -4024,7 +4194,7 @@ void NativeDnsWindow::exitApplication(bool force) {
                     self->exiting_ = false;
                     self->statusTimer_.start();
                     self->logTimer_.start();
-                    self->showAndActivate();
+                    self->showAndActivate(QStringLiteral("exit_failure"));
                     self->appendLocalLog(failure, true);
                     showCriticalAlert(self,
                                       "NativeDNS",
@@ -4124,6 +4294,20 @@ void NativeDnsWindow::refreshStatus() {
                         if (self && !self->exiting_)
                             self->refreshStatus();
                     });
+                self->syncTrayAvailability();
+                const qint64 nowWallMs = QDateTime::currentMSecsSinceEpoch();
+                if (self->lastStatusPollWallMs_ > 0 &&
+                    (nowWallMs - self->lastStatusPollWallMs_) > 5000) {
+                    self->resumeGraceTimer_.restart();
+                    self->failedCorePolls_ = 0;
+                    self->coreFailureTimer_.invalidate();
+                    appendGuiLifecycleLog(
+                        QStringLiteral("GUI_RESUME_DETECTED"),
+                        QStringLiteral("gap_ms=%1").arg(nowWallMs - self->lastStatusPollWallMs_));
+                }
+                self->lastStatusPollWallMs_ = nowWallMs;
+                const bool inResumeGrace =
+                    self->resumeGraceTimer_.isValid() && self->resumeGraceTimer_.elapsed() < 10000;
                 if (failed) {
                     self->coreHealthyTimer_.invalidate();
                     if (!self->coreFailureTimer_.isValid())
@@ -4152,10 +4336,13 @@ void NativeDnsWindow::refreshStatus() {
                     self->lastCoreStatus_ = status;
                     self->lastCoreContact_ =
                         QDateTime::currentDateTime().toString(Qt::ISODateWithMs);
-                    if (status.startsWith("ERROR")) {
+                    if (status.startsWith("ERROR") && !inResumeGrace) {
                         self->showCoreControlFailure(status);
                     }
                     if (status.startsWith("RUNNING")) {
+                        self->pendingCoreFailureDetails_.clear();
+                        if (self->pendingTrayAction_ == PendingTrayAction::open_core_error)
+                            self->pendingTrayAction_ = PendingTrayAction::none;
                         if (!self->coreHealthyTimer_.isValid())
                             self->coreHealthyTimer_.start();
                         if (self->coreHealthyTimer_.elapsed() >= 30000) {
@@ -4192,7 +4379,8 @@ void NativeDnsWindow::refreshStatus() {
                 } else if (processAlive && !self->coreLaunchPending_) {
                     self->coreHealthyTimer_.invalidate();
                     self->setStatusText(uiText("Core: control unavailable"), true);
-                    if (++self->failedCorePolls_ >= 3 &&
+                    ++self->failedCorePolls_;
+                    if (!inResumeGrace && self->failedCorePolls_ >= 3 &&
                         self->coreFailureTimer_.elapsed() >= 10000)
                         self->showCoreControlFailure(diagnostics);
                 } else if (self->coreLaunchPending_ && self->coreLaunchTimer_.isValid() &&
@@ -4212,15 +4400,19 @@ void NativeDnsWindow::refreshStatus() {
                                             : uiText("Core: stopped"),
                                         true);
                     ++self->failedCorePolls_;
-                    if (self->failedCorePolls_ >= 3)
-                        self->showCoreControlFailure(diagnostics);
                     const bool retryDue =
                         self->failedCorePolls_ >= 3 && (!self->networkProbeTimer_.isValid() ||
                                                         self->networkProbeTimer_.elapsed() >= 5000);
+                    bool recoveryTriggered = false;
                     if (!self->exiting_ && self->automaticRestarts_ < 3 &&
                         (retryDue || networkChanged)) {
                         ++self->automaticRestarts_;
                         self->startCore(true, false);
+                        recoveryTriggered = true;
+                    }
+                    if (!recoveryTriggered && !inResumeGrace && self->automaticRestarts_ >= 3 &&
+                        self->failedCorePolls_ >= 3) {
+                        self->showCoreControlFailure(diagnostics);
                     }
                 }
             },
@@ -4306,22 +4498,7 @@ void NativeDnsWindow::closeEvent(QCloseEvent* event) {
         return;
     }
 
-    const bool trayNow = tray_ && QSystemTrayIcon::isSystemTrayAvailable();
-    if (trayNow != trayAvailable_) {
-        trayAvailable_ = trayNow;
-        if (trayAvailable_) {
-            tray_->show();
-            hideToTrayAction_->setEnabled(true);
-            hideToTrayAction_->setToolTip(QString());
-        } else {
-            tray_->hide();
-            hideToTray_ = false;
-            QSignalBlocker blocker(hideToTrayAction_);
-            hideToTrayAction_->setChecked(false);
-            hideToTrayAction_->setEnabled(false);
-            hideToTrayAction_->setToolTip("The desktop system tray is not available.");
-        }
-    }
+    syncTrayAvailability();
 
     if (hideToTray_ && trayAvailable_) {
         hide();

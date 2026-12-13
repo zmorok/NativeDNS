@@ -74,6 +74,7 @@ public:
     void setDistributionKind(nd::platform::DistributionKind kind);
     void setDownloadDirectory(const QString& directory);
     void setInstallHandler(InstallHandler handler);
+    void setStartupUpdateAvailableHandler(std::function<void(const QString& version)> handler);
     std::optional<ReleaseAsset> matchingAsset() const;
     void check();
     void checkOnStart();
@@ -103,6 +104,7 @@ private:
     nd::platform::DistributionKind distributionKind_;
     QString downloadDirectory_;
     InstallHandler installHandler_;
+    std::function<void(const QString& version)> startupUpdateAvailableHandler_;
     QNetworkAccessManager* network_;
     QPointer<QNetworkReply> reply_;
     QTimer* deadline_;

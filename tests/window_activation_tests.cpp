@@ -73,6 +73,17 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(!background.isVisible());
     }
+    void suppressedWindowDoesNotAutoActivateOnShow() {
+        QMainWindow suppressed;
+        setSuppressAutoActivate(suppressed, true);
+        suppressed.showMinimized();
+        QCoreApplication::processEvents();
+        QVERIFY(suppressed.isMinimized());
+        setSuppressAutoActivate(suppressed, false);
+        activateApplicationWindow(suppressed);
+        QTRY_VERIFY(!suppressed.isMinimized());
+        QTRY_COMPARE(QApplication::activeWindow(), &suppressed);
+    }
 };
 QTEST_MAIN(WindowActivationTests)
 #include "window_activation_tests.moc"

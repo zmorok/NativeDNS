@@ -189,6 +189,18 @@ private slots:
             QVERIFY(
                 dialog.findChild<QTextBrowser*>("releaseNotes")->toPlainText().contains("aaaaaaa"));
     }
+    void startupQuietHandlerKeepsDialogHidden() {
+        StubNetwork network;
+        UpdateDialog dialog("0.4.3", nullptr, &network);
+        QString notifiedVersion;
+        dialog.setStartupUpdateAvailableHandler(
+            [&](const QString& version) { notifiedVersion = version; });
+        dialog.checkOnStart();
+        QCOMPARE(network.requests, 1);
+        network.last->complete(manifest("0.5.0"));
+        QCOMPARE(notifiedVersion, QStringLiteral("0.5.0"));
+        QVERIFY(!dialog.isVisible());
+    }
     void startupFailures_data() {
         QTest::addColumn<QByteArray>("data");
         QTest::addColumn<int>("http");

@@ -1,6 +1,7 @@
 #include "single_instance.hpp"
 #include "window_activation.hpp"
 
+#include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDir>
 #include <QLocalSocket>
@@ -41,7 +42,28 @@ bool SingleInstanceGuard::notifyExisting(bool activateExisting, bool diagnostic)
         QString host, application;
         if (lock_.getLockInfo(&owner, &host, &application)) allowApplicationForeground(owner);
     }
-    const QByteArray command = activateExisting ? QByteArray(diagnostic ? "ACTIVATE DEBUG\n" : "ACTIVATE NORMAL\n") : QByteArray("PING\n");
+    QByteArray command;
+    if (activateExisting) {
+        QString argsText;
+        if (const auto* app = QCoreApplication::instance()) {
+            argsText = app->arguments().join(QLatin1Char(' '));
+            argsText.replace(QLatin1Char('\r'), QLatin1Char(' '));
+            argsText.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        }
+        const QString prefix =
+            QStringLiteral("%1 pid=%2 args=")
+                .arg(diagnostic ? QStringLiteral("ACTIVATE DEBUG")
+                                : QStringLiteral("ACTIVATE NORMAL"))
+                .arg(QCoreApplication::applicationPid());
+        QByteArray line = (prefix + argsText).toUtf8();
+        constexpr qsizetype maxPayload = 383;
+        if (line.size() > maxPayload)
+            line.truncate(maxPayload);
+        line.append('\n');
+        command = std::move(line);
+    } else {
+        command = QByteArray("PING\n");
+    }
 
     // The primary instance may own the lock a little before its local server
     // begins listening. Retry briefly rather than starting a duplicate GUI.
@@ -94,9 +116,23 @@ bool SingleInstanceGuard::acquire(bool activateExisting, bool diagnostic) {
 }
 
 void SingleInstanceGuard::setActivationHandler(std::function<void(bool)> handler) {
+    if (!handler) {
+        setActivationRequestHandler({});
+        return;
+    }
+    setActivationRequestHandler(
+        [handler = std::move(handler)](const ActivationRequest& request) {
+            handler(request.diagnostic);
+        });
+}
+
+void SingleInstanceGuard::setActivationRequestHandler(
+    std::function<void(const ActivationRequest&)> handler) {
     activationHandler_ = std::move(handler);
     if (pendingActivation_ && activationHandler_) {
-        activationHandler_(*pendingActivation_); pendingActivation_.reset();
+        const auto pending = *pendingActivation_;
+        pendingActivation_.reset();
+        activationHandler_(pending);
     }
     if (server_.hasPendingConnections()) {
         acceptPendingConnections();
@@ -113,16 +149,37 @@ void SingleInstanceGuard::acceptPendingConnections() {
         connect(socket, &QLocalSocket::disconnected, socket, &QObject::deleteLater);
         auto consume = [this, socket] {
             if (!socket->canReadLine()) {
-                if (socket->bytesAvailable() > 128) socket->disconnectFromServer();
+                if (socket->bytesAvailable() > 512)
+                    socket->disconnectFromServer();
                 return;
             }
-            const auto command = socket->readLine(128);
-            socket->write("OK\n"); socket->flush();
+            const auto command = socket->readLine(512);
+            socket->write("OK\n");
+            socket->flush();
             socket->disconnectFromServer();
             if (command.startsWith("ACTIVATE")) {
-                const bool diagnostic = command.startsWith("ACTIVATE DEBUG");
-                if (activationHandler_) activationHandler_(diagnostic);
-                else pendingActivation_ = diagnostic;
+                ActivationRequest request;
+                request.diagnostic = command.startsWith("ACTIVATE DEBUG");
+                const QString line = QString::fromUtf8(command).trimmed();
+                const int pidPos = line.indexOf(QStringLiteral(" pid="));
+                if (pidPos >= 0) {
+                    const int pidStart = pidPos + 5;
+                    const int pidEnd = line.indexOf(QLatin1Char(' '), pidStart);
+                    const QString pidText =
+                        pidEnd >= 0 ? line.mid(pidStart, pidEnd - pidStart) : line.mid(pidStart);
+                    bool ok = false;
+                    const qint64 parsedPid = pidText.toLongLong(&ok);
+                    if (ok && parsedPid > 0)
+                        request.senderPid = parsedPid;
+                }
+                const int argsPos = line.indexOf(QStringLiteral(" args="));
+                if (argsPos >= 0)
+                    request.senderCommand = line.mid(argsPos + 6).trimmed();
+
+                if (activationHandler_)
+                    activationHandler_(request);
+                else
+                    pendingActivation_ = std::move(request);
             }
         };
         connect(socket, &QLocalSocket::readyRead, this, consume);

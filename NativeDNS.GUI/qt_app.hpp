@@ -17,6 +17,8 @@ class LogPanel;
 class QAction;
 class QCloseEvent;
 class QEvent;
+class QHideEvent;
+class QShowEvent;
 class UpdateDialog;
 class QMessageBox;
 
@@ -25,8 +27,9 @@ public:
     explicit NativeDnsWindow(bool background = false, bool diagnostic_logging = false);
     ~NativeDnsWindow() override;
 
+    void beginBackgroundStartup();
     void ensureCoreStarted();
-    void showAndActivate();
+    void showAndActivate(const QString& reason = QStringLiteral("manual"));
     bool hasSystemTray() const;
     std::shared_ptr<const std::atomic_bool> exitConfirmedSignal() const {
         return exitConfirmed_;
@@ -34,6 +37,8 @@ public:
 
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
 
 private:
@@ -57,6 +62,8 @@ private:
     void startCore(bool transparent = true, bool reportFailure = true);
     bool shutdownCoreForExit();
     void exitApplication(bool force = false);
+    void syncTrayAvailability();
+    void openCoreControlFailureDialog(const QString& details);
     void showCoreControlFailure(const QString& details);
     void refreshStatus();
     void refreshLogs();
@@ -77,14 +84,21 @@ private:
     QAction* prepareSystemDnsAction_ = nullptr;
     QPointer<UpdateDialog> updateDialog_;
     QPointer<QMessageBox> coreControlDialog_;
-    QString lastCoreStatus_, lastCoreContact_;
-    QTimer statusTimer_, logTimer_;
-    QElapsedTimer coreLaunchTimer_, networkProbeTimer_, coreHealthyTimer_, coreFailureTimer_;
+    QString lastCoreStatus_, lastCoreContact_, pendingCoreFailureDetails_;
+    enum class PendingTrayAction { none, open_update, open_core_error };
+    PendingTrayAction pendingTrayAction_ = PendingTrayAction::none;
+    QTimer statusTimer_, logTimer_, trayStartupTimer_;
+    QElapsedTimer coreLaunchTimer_, networkProbeTimer_, coreHealthyTimer_, coreFailureTimer_,
+        trayWaitTimer_, resumeGraceTimer_;
+    qint64 lastStatusPollWallMs_ = 0;
     QString networkSignature_;
     uint64_t logSequence_ = 0;
+    bool backgroundLaunch_ = false;
+    bool explicitShowInProgress_ = false;
     bool exiting_ = false;
     bool autostartNeedsRepair_ = false;
     bool hideToTray_ = true;
+    bool hideToTrayPreference_ = true;
     bool darkTheme_ = false;
     bool trayAvailable_ = false;
     bool coreLaunchPending_ = false;

@@ -22,11 +22,13 @@ int main(int argc, char** argv) {
     if (!guard.acquire(true, false))
         return 2;
     int normal = 0, debug = 0;
-    guard.setActivationHandler([&](bool diagnostic) {
-        if (diagnostic)
+    QList<SingleInstanceGuard::ActivationRequest> requests;
+    guard.setActivationRequestHandler([&](const SingleInstanceGuard::ActivationRequest& request) {
+        if (request.diagnostic)
             ++debug;
         else
             ++normal;
+        requests.push_back(request);
     });
     QList<QProcess*> children;
     for (const auto* mode : {"normal", "debug", "normal", "debug"}) {
@@ -54,6 +56,12 @@ int main(int argc, char** argv) {
     if (normal != 2 || debug != 2) {
         std::cerr << "activations normal=" << normal << " debug=" << debug << '\n';
         return 5;
+    }
+    for (const auto& request : requests) {
+        if (request.senderPid <= 0 || request.senderCommand.isEmpty()) {
+            std::cerr << "missing activation sender metadata\n";
+            return 6;
+        }
     }
     std::cout
         << "Normal/Debug concurrent launches share one GUI owner and preserve requested mode\n";

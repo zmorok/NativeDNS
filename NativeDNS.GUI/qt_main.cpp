@@ -1,4 +1,5 @@
 #include "qt_app.hpp"
+#include "gui_lifecycle_log.hpp"
 #include "single_instance.hpp"
 #include "window_activation.hpp"
 #include "ui_preferences.hpp"
@@ -103,15 +104,24 @@ int run_gui_main(int argc, char** argv) {
     NativeDnsWindow window(background, diagnostics);
     exitDeadline = nd::platform::watch_shutdown_deadline(
         [signal = window.exitConfirmedSignal()] { return signal->load(); });
-    singleInstance.setActivationHandler([&window, diagnostics](bool requestedDiagnostic) {
-        window.showAndActivate();
-        if (requestedDiagnostic != diagnostics)
-            QMessageBox::information(&window, "NativeDNS", uiText(
-                "NativeDNS is already running in another mode. Exit it before switching between normal and diagnostic mode."));
-    });
+    singleInstance.setActivationRequestHandler(
+        [&window, diagnostics](const SingleInstanceGuard::ActivationRequest& request) {
+            appendGuiLifecycleLog(
+                QStringLiteral("SINGLE_INSTANCE_ACTIVATE"),
+                QStringLiteral("diagnostic=%1 sender_pid=%2 sender_args=%3")
+                    .arg(request.diagnostic ? 1 : 0)
+                    .arg(request.senderPid)
+                    .arg(request.senderCommand));
+            window.showAndActivate(QStringLiteral("single_instance"));
+            if (request.diagnostic != diagnostics)
+                QMessageBox::information(
+                    &window,
+                    "NativeDNS",
+                    uiText("NativeDNS is already running in another mode. Exit it before "
+                           "switching between normal and diagnostic mode."));
+        });
 
-    if (!background || !window.hasSystemTray())
-        window.showAndActivate();
+    window.beginBackgroundStartup();
     return app.exec();
 }
 

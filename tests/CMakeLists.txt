@@ -191,6 +191,7 @@ if(NATIVEDNS_BUILD_GUI)
   endif()
   # Exercise the internal Rules dialog without starting the application or CoreHost.
   set(rules_gui_sources rules_gui_tests.cpp
+    ../NativeDNS.GUI/gui_lifecycle_log.cpp
     ../NativeDNS.GUI/update_checker.cpp
     ../NativeDNS.GUI/log_filter_config.cpp
     ../NativeDNS.GUI/log_filter.cpp

@@ -366,6 +366,11 @@ void UpdateDialog::setInstallHandler(InstallHandler handler) {
     installHandler_ = std::move(handler);
 }
 
+void UpdateDialog::setStartupUpdateAvailableHandler(
+    std::function<void(const QString& version)> handler) {
+    startupUpdateAvailableHandler_ = std::move(handler);
+}
+
 std::optional<ReleaseAsset> UpdateDialog::matchingAsset() const {
     if (!manifest_)
         return std::nullopt;
@@ -533,10 +538,16 @@ void UpdateDialog::finishRequest() {
                          : uiText("The installed version is newer than the published release."));
     refreshUpdateButton();
     if (quiet_) {
-        if (comparison > 0)
-            showForManualCheck();
-        else
+        if (comparison > 0) {
+            if (startupUpdateAvailableHandler_) {
+                quiet_ = false;
+                startupUpdateAvailableHandler_(manifest_->version);
+            } else {
+                showForManualCheck();
+            }
+        } else {
             reject();
+        }
     }
 }
 
