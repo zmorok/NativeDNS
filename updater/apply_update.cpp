@@ -6,6 +6,7 @@
 #include <shellapi.h>
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <fstream>
 #include <set>
 #include <stdexcept>
@@ -160,6 +161,46 @@ bool is_core_host_lock_free() {
 
 std::wstring text(bool ru, const wchar_t* en, const wchar_t* ru_text) {
     return ru ? std::wstring(ru_text) : std::wstring(en);
+}
+
+std::string format_local_timestamp(const SYSTEMTIME& st) {
+    char buf[32]{};
+    std::snprintf(buf,
+                  sizeof(buf),
+                  "[%02u.%02u.%04u %02u:%02u:%02u]",
+                  static_cast<unsigned>(st.wDay),
+                  static_cast<unsigned>(st.wMonth),
+                  static_cast<unsigned>(st.wYear),
+                  static_cast<unsigned>(st.wHour),
+                  static_cast<unsigned>(st.wMinute),
+                  static_cast<unsigned>(st.wSecond));
+    return std::string(buf);
+}
+
+std::wstring format_log_filename_stamp(const SYSTEMTIME& st, DWORD pid) {
+    char buf[48]{};
+    std::snprintf(buf,
+                  sizeof(buf),
+                  "%02u%02u%02u-%02u%02u%04u-%lu",
+                  static_cast<unsigned>(st.wHour),
+                  static_cast<unsigned>(st.wMinute),
+                  static_cast<unsigned>(st.wSecond),
+                  static_cast<unsigned>(st.wDay),
+                  static_cast<unsigned>(st.wMonth),
+                  static_cast<unsigned>(st.wYear),
+                  static_cast<unsigned long>(pid));
+    return widen_ascii(buf);
+}
+
+bool try_prepare_log_dir(const std::filesystem::path& dir, const std::wstring& probe_name) {
+    if (dir.empty())
+        return false;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec || !std::filesystem::is_directory(dir, ec))
+        return false;
+    std::ofstream probe(dir / probe_name, std::ios::binary | std::ios::app);
+    return probe.is_open();
 }
 
 } // namespace
@@ -329,6 +370,45 @@ void apply_portable_update(const std::filesystem::path& zip_path,
     std::filesystem::remove_all(staged_dir, ec);
 }
 
+UpdaterLogPaths resolve_updater_log_paths(const std::filesystem::path& install_dir,
+                                          const std::filesystem::path& fallback_dir) {
+    SYSTEMTIME st{};
+    GetLocalTime(&st);
+    const std::wstring stamp = format_log_filename_stamp(st, GetCurrentProcessId());
+    const std::wstring updater_name = L"NativeDNS-Updater-" + stamp + L".log";
+    const std::wstring installer_name = L"NativeDNS-Setup-" + stamp + L".log";
+
+    if (!install_dir.empty()) {
+        const auto logs_dir = install_dir / L"logs";
+        if (try_prepare_log_dir(logs_dir, updater_name))
+            return {logs_dir / updater_name, logs_dir / installer_name};
+    }
+
+    std::error_code ec;
+    const auto fb = fallback_dir.empty() ? std::filesystem::temp_directory_path(ec) : fallback_dir;
+    if (!fb.empty() && try_prepare_log_dir(fb, updater_name))
+        return {fb / updater_name, fb / installer_name};
+
+    return {};
+}
+
+void append_updater_log(const std::filesystem::path& log_path, const std::string& message) {
+    if (log_path.empty())
+        return;
+    try {
+        std::error_code ec;
+        if (log_path.has_parent_path())
+            std::filesystem::create_directories(log_path.parent_path(), ec);
+        std::ofstream out(log_path, std::ios::binary | std::ios::app);
+        if (!out.is_open())
+            return;
+        SYSTEMTIME st{};
+        GetLocalTime(&st);
+        out << format_local_timestamp(st) << ' ' << message << "\r\n";
+    } catch (...) {
+    }
+}
+
 std::string format_inno_setup_exit_error(uint32_t exit_code, bool russian_ui) {
     switch (exit_code) {
         case 1:
@@ -385,15 +465,27 @@ std::string format_inno_setup_exit_error(uint32_t exit_code, bool russian_ui) {
     }
 }
 
-std::wstring build_inno_setup_arguments(const std::filesystem::path& install_dir) {
-    return L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=" +
-           quote_arg(install_dir.wstring());
+std::wstring build_inno_setup_arguments(const std::filesystem::path& install_dir,
+                                        const std::filesystem::path& log_path) {
+    std::wstring args = L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=" +
+                        quote_arg(install_dir.wstring());
+    if (!log_path.empty())
+        args += L" /LOG=" + quote_arg(log_path.wstring());
+    return args;
 }
 
 void run_executable_installer(const std::filesystem::path& setup_exe,
                               const std::filesystem::path& install_dir,
-                              bool russian_ui) {
-    const std::wstring params = build_inno_setup_arguments(install_dir);
+                              bool russian_ui,
+                              const std::filesystem::path& installer_log_path,
+                              const std::filesystem::path& updater_log_path) {
+    const std::wstring params = build_inno_setup_arguments(install_dir, installer_log_path);
+    append_updater_log(updater_log_path,
+                       "Launching installer: exe=\"" + narrow_utf8(setup_exe.wstring()) +
+                           "\" install_dir=\"" + narrow_utf8(install_dir.wstring()) +
+                           "\" installer_log=\"" +
+                           narrow_utf8(installer_log_path.wstring()) + "\"");
+
     SHELLEXECUTEINFOW info{sizeof(info)};
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
     info.lpVerb = L"open";
@@ -404,6 +496,8 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
 
     if (!ShellExecuteExW(&info)) {
         const DWORD err = GetLastError();
+        append_updater_log(updater_log_path,
+                           "ShellExecuteExW failed: Win32=" + std::to_string(err));
         if (err == ERROR_CANCELLED) {
             throw std::runtime_error(text_utf8(
                 russian_ui,
@@ -419,6 +513,7 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
             std::to_string(err) + ").");
     }
     if (!info.hProcess) {
+        append_updater_log(updater_log_path, "Installer did not return a process handle.");
         throw std::runtime_error(
             text_utf8(russian_ui,
                       "Installer stage failed: installer did not return a process handle.",
@@ -429,6 +524,8 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
     DWORD exit_code = 1;
     GetExitCodeProcess(info.hProcess, &exit_code);
     CloseHandle(info.hProcess);
+    append_updater_log(updater_log_path,
+                       "Installer process exited with code " + std::to_string(exit_code));
     if (exit_code != 0) {
         throw std::runtime_error(
             format_inno_setup_exit_error(static_cast<uint32_t>(exit_code), russian_ui));

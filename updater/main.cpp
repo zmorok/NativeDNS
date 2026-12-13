@@ -54,6 +54,25 @@ std::wstring widen_ascii(const char* value) {
     return out;
 }
 
+std::string narrow_utf8(const std::wstring& value) {
+    if (value.empty())
+        return {};
+    const int n = WideCharToMultiByte(CP_UTF8,
+                                      0,
+                                      value.data(),
+                                      static_cast<int>(value.size()),
+                                      nullptr,
+                                      0,
+                                      nullptr,
+                                      nullptr);
+    if (n <= 0)
+        return {};
+    std::string out(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(
+        CP_UTF8, 0, value.data(), static_cast<int>(value.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
 std::wstring widen_utf8(const std::string& text) {
     if (text.empty())
         return {};
@@ -289,6 +308,17 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         UpdateWindow(ui.hwnd);
     }
 
+    const auto log_paths = nd::updater::resolve_updater_log_paths(opt.install_dir);
+    nd::updater::append_updater_log(
+        log_paths.updater_log,
+        "Updater started: mode=" + narrow_utf8(opt.mode) +
+            " install_dir=\"" + narrow_utf8(opt.install_dir.wstring()) +
+            "\" package=\"" + narrow_utf8(opt.package_path.wstring()) +
+            "\" wait_pid=" + std::to_string(opt.wait_pid) +
+            " lang=" + (opt.russian ? "ru" : "en") +
+            " cleanup_package=" + (opt.cleanup_package ? "1" : "0") +
+            " installer_log=\"" + narrow_utf8(log_paths.installer_log.wstring()) + "\"");
+
     auto post_progress = [&](int pct, const std::wstring& status) {
         {
             std::lock_guard lock(ui.mutex);
@@ -303,35 +333,59 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             post_progress(5,
                           opt.russian ? L"Ожидание закрытия NativeDNS..."
                                       : L"Waiting for NativeDNS to close...");
-            (void)nd::updater::wait_for_process_exit(opt.wait_pid, 15000);
+            nd::updater::append_updater_log(
+                log_paths.updater_log,
+                "Waiting for NativeDNS GUI exit (pid=" + std::to_string(opt.wait_pid) + ")");
+            const bool exited = nd::updater::wait_for_process_exit(opt.wait_pid, 15000);
+            nd::updater::append_updater_log(
+                log_paths.updater_log,
+                exited ? "NativeDNS GUI process exited." : "Timed out waiting for NativeDNS GUI exit.");
+
+            nd::updater::append_updater_log(log_paths.updater_log, "Stopping CoreHost gracefully...");
             nd::updater::stop_core_host_gracefully(opt.install_dir, 12000);
+            nd::updater::append_updater_log(log_paths.updater_log, "CoreHost stop phase finished.");
 
             if (opt.mode == L"executable") {
                 post_progress(-1,
                               opt.russian ? L"Запуск установщика NativeDNS..."
                                           : L"Running NativeDNS installer...");
-                nd::updater::run_executable_installer(
-                    opt.package_path, opt.install_dir, opt.russian);
+                nd::updater::run_executable_installer(opt.package_path,
+                                                      opt.install_dir,
+                                                      opt.russian,
+                                                      log_paths.installer_log,
+                                                      log_paths.updater_log);
             } else {
                 const auto work_dir =
                     std::filesystem::temp_directory_path() /
                     (L"NativeDNS-Updater-Work-" + std::to_wstring(GetCurrentProcessId()));
+                nd::updater::append_updater_log(
+                    log_paths.updater_log,
+                    "Applying portable update: work_dir=\"" + narrow_utf8(work_dir.wstring()) +
+                        "\"");
                 nd::updater::apply_portable_update(
                     opt.package_path, opt.install_dir, work_dir, opt.russian, post_progress);
                 std::error_code ec;
                 std::filesystem::remove_all(work_dir, ec);
+                nd::updater::append_updater_log(log_paths.updater_log, "Portable update applied.");
             }
 
             if (opt.cleanup_package) {
                 std::error_code ec;
                 std::filesystem::remove(opt.package_path, ec);
+                nd::updater::append_updater_log(
+                    log_paths.updater_log,
+                    ec ? ("Package cleanup failed: " + ec.message()) : "Package cleanup finished.");
             }
 
             post_progress(100,
                           opt.russian ? L"Запуск обновлённого NativeDNS..."
                                       : L"Starting updated NativeDNS...");
+            nd::updater::append_updater_log(log_paths.updater_log, "Relaunching NativeDNS...");
             nd::updater::relaunch_application(opt.install_dir, opt.relaunch_args, opt.russian);
+            nd::updater::append_updater_log(log_paths.updater_log, "Updater finished successfully.");
         } catch (const std::exception& error) {
+            nd::updater::append_updater_log(log_paths.updater_log,
+                                            std::string("Updater failed: ") + error.what());
             std::lock_guard lock(ui.mutex);
             ui.failed = true;
             ui.error_text = widen_utf8(error.what());
@@ -357,8 +411,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             const std::wstring prefix =
                 opt.russian ? L"Не удалось установить обновление:\n\n"
                             : L"Failed to apply the update:\n\n";
+            std::wstring body = prefix + ui.error_text;
+            if (!log_paths.updater_log.empty()) {
+                body += opt.russian ? L"\n\nЛог обновления:\n" : L"\n\nUpdater log:\n";
+                body += log_paths.updater_log.wstring();
+            }
+            if (opt.mode == L"executable" && !log_paths.installer_log.empty()) {
+                std::error_code ec;
+                if (std::filesystem::is_regular_file(log_paths.installer_log, ec)) {
+                    body += opt.russian ? L"\nЛог установщика:\n" : L"\nInstaller log:\n";
+                    body += log_paths.installer_log.wstring();
+                }
+            }
             MessageBoxW(nullptr,
-                        (prefix + ui.error_text).c_str(),
+                        body.c_str(),
                         title,
                         MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
         }

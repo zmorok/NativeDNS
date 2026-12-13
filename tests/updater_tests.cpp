@@ -307,6 +307,32 @@ void test_inno_setup_arguments() {
         L"/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /DIR=\"C:\\Program Files\\NativeDNS\"";
     if (args != expected)
         throw std::runtime_error("Unexpected Inno Setup argument formatting");
+
+    const auto logged_args = nd::updater::build_inno_setup_arguments(
+        L"C:\\Program Files\\NativeDNS", L"C:\\Program Files\\NativeDNS\\logs\\setup.log");
+    const std::wstring expected_logged =
+        expected + L" /LOG=\"C:\\Program Files\\NativeDNS\\logs\\setup.log\"";
+    if (logged_args != expected_logged)
+        throw std::runtime_error("Unexpected Inno Setup argument formatting with /LOG");
+}
+
+void test_updater_logging(const fs::path& root) {
+    const auto install_dir = root / L"log-install";
+    const auto paths = nd::updater::resolve_updater_log_paths(install_dir, root / L"fallback");
+    if (paths.updater_log.parent_path() != install_dir / L"logs")
+        throw std::runtime_error("Expected updater log inside install_dir/logs");
+    if (paths.installer_log.parent_path() != install_dir / L"logs")
+        throw std::runtime_error("Expected installer log inside install_dir/logs");
+
+    nd::updater::append_updater_log(paths.updater_log, "Test updater log entry");
+    const std::string content = read_file(paths.updater_log);
+    if (content.find("Test updater log entry") == std::string::npos)
+        throw std::runtime_error("Expected message to be appended to updater log");
+
+    const auto fallback_dir = root / L"fallback-only";
+    const auto fallback_paths = nd::updater::resolve_updater_log_paths({}, fallback_dir);
+    if (fallback_paths.updater_log.parent_path() != fallback_dir)
+        throw std::runtime_error("Expected updater log to fall back when install_dir is empty");
 }
 
 void test_inno_setup_exit_error_messages() {
@@ -337,6 +363,7 @@ int main() {
         test_rollback_when_file_locked(temp.path);
         test_inno_setup_arguments();
         test_inno_setup_exit_error_messages();
+        test_updater_logging(temp.path);
         std::cout << "updater_tests: PASS\n";
         return 0;
     } catch (const std::exception& error) {
