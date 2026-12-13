@@ -58,6 +58,7 @@ public:
                  uint64_t resume_sleep_ms = 0,
                  bool power_resumed = false);
     void poll_once();
+    void notify_power_resume() noexcept;
     static NetworkMonitor& shared();
 
 private:

@@ -362,6 +362,11 @@ void UpdateDialog::setDistributionKind(nd::platform::DistributionKind kind) {
     refreshUpdateButton();
 }
 
+void UpdateDialog::setAutoUpdateEnabled(bool enabled) {
+    autoUpdateEnabled_ = enabled;
+    refreshUpdateButton();
+}
+
 void UpdateDialog::setDownloadDirectory(const QString& directory) {
     downloadDirectory_ = directory;
 }
@@ -618,7 +623,8 @@ void UpdateDialog::displayManifest(bool cached) {
 
 void UpdateDialog::refreshUpdateButton() {
     const bool busy = downloadReply_ != nullptr;
-    const bool canUpdate = newerAvailable_ && matchingAsset().has_value();
+    const bool canUpdate =
+        autoUpdateEnabled_ && newerAvailable_ && matchingAsset().has_value();
     updateButton_->setVisible(canUpdate && !busy);
     updateButton_->setEnabled(canUpdate && !busy);
 }

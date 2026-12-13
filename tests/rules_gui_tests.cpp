@@ -1006,18 +1006,22 @@ private slots:
         QCOMPARE(view->model()->rowCount(), 1);
         QCOMPARE(view->model()->index(0, 1).data(Qt::DisplayRole).toString(), QString("[AI] OpenAI"));
         QVERIFY(searchStatus->isVisible());
-        QCOMPARE(searchStatus->text(), uiText("%1 of %2").arg(1).arg(3));
+        QCOMPARE(searchStatus->text(),
+                 uiText("%1 of %2 • First: %3").arg(1).arg(3).arg(QStringLiteral("[AI] OpenAI")));
+        QVERIFY(view->model()->index(0, 1).data(Qt::BackgroundRole).isValid());
 
         // Up/Down must stay disabled while search is active even when 1 row is selected.
         view->selectRow(0);
         QVERIFY(!upBtn->isEnabled());
         QVERIFY(!downBtn->isEnabled());
 
-        // Toggling checkbox on filtered row works on the correct rule ID.
+        // Toggling checkbox on filtered row works on the correct rule ID and updates winner highlight.
         const auto checkIdx = view->model()->index(0, 0);
         QCOMPARE(checkIdx.data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
         QVERIFY(view->model()->setData(checkIdx, Qt::Unchecked, Qt::CheckStateRole));
         QCOMPARE(view->model()->index(0, 0).data(Qt::CheckStateRole).toInt(), int(Qt::Unchecked));
+        QCOMPARE(searchStatus->text(), uiText("%1 of %2").arg(1).arg(3));
+        QVERIFY(!view->model()->index(0, 1).data(Qt::BackgroundRole).isValid());
 
         // 2) Searching "RuleChatGPTOnlyNameMatchHidden" only searches Hostnames -> 0 matches.
         searchEdit->setText("RuleChatGPTOnlyNameMatchHidden");

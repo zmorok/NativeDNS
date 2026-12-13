@@ -24,7 +24,6 @@
   #define AppIdValue "{{B7A4F9E2-9C31-4E58-A1D2-8F0E5C2A4B9D}"
   #define AppNameValue "NativeDNS Dev"
   #define InstallDirName "NativeDNS-Dev"
-  #define OutputBaseName "NativeDNS-" + AppVersion + "-dev-windows-x64-setup" + ConfigurationSuffix
   #define GuiExe "NativeDNS-Dev.exe"
   #define ServiceExe "NativeDNS-Dev.Service.exe"
   #define DataDir "{commonappdata}\NativeDNS-Dev"
@@ -35,7 +34,6 @@
   #define AppIdValue "{{2F47E185-E56B-42F0-A85F-D6F276F3AF6B}"
   #define AppNameValue "NativeDNS"
   #define InstallDirName "NativeDNS"
-  #define OutputBaseName "NativeDNS-" + AppVersion + "-windows-x64-setup" + ConfigurationSuffix
   #define GuiExe "NativeDNS.exe"
   #define ServiceExe "NativeDNS.Service.exe"
   #define DataDir "{commonappdata}\NativeDNS"
@@ -98,7 +96,7 @@ Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--migrate-config ""{localappda
 #endif
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--install-service --quiet"; Flags: runhidden waituntilterminated
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--start-service --quiet"; Flags: runhidden waituntilterminated
-Filename: "{app}\{#GuiExe}"; Description: "Launch {#AppNameValue}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#GuiExe}"; Description: "Launch {#AppNameValue}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [UninstallRun]
 Filename: "{app}\bin\{#ServiceExe}"; Parameters: "--stop-service --quiet"; Flags: runhidden skipifdoesntexist; RunOnceId: "StopNativeDNSService"
@@ -110,7 +108,9 @@ Filename: "{app}\{#GuiExe}"; Parameters: "--cli autostart disable --quiet"; Flag
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ServiceLauncher: String;
+#if !IsDevBuild
   LegacyLauncher: String;
+#endif
   ResultCode: Integer;
 begin
   Result := '';

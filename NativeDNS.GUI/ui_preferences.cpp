@@ -533,6 +533,8 @@ constexpr std::array translations{
     Translation{"%1 of %2", "%1 из %2"},
     Translation{"First matching rule: %1", "Первое сработавшее правило: %1"},
     Translation{"First enabled matching rule", "Первое включённое совпавшее правило"},
+    Translation{"%1 of %2 • First: %3", "%1 из %2 • Первое: %3"},
+    Translation{"Open NativeDNS Dev", "Открыть NativeDNS Dev"},
     Translation{"Test", "Проверить"},
     Translation{"Test All", "Проверить все"}};
 class NativeDnsStyle final : public QProxyStyle {

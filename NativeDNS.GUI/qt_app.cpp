@@ -107,6 +107,9 @@
 namespace {
 constexpr auto repositoryUrl = "https://github.com/zmorok/NativeDNS";
 constexpr int ruleIdRole = Qt::UserRole + 1;
+QString appTitle() {
+    return QString::fromLatin1(nd::build::app_name);
+}
 // Local IPC still needs scheduler time during adapter changes or system load.
 // Polls run off the UI thread and have at most one outstanding request each.
 constexpr uint32_t corePollTimeoutMs = 1500;
@@ -138,7 +141,7 @@ QMessageBox* coreControlFailureDialog(QWidget* parent, const QString& details) {
     restart->setObjectName("restartService");
 #else
     auto* dialog = new QMessageBox(QMessageBox::Critical,
-                                   "NativeDNS",
+                                   appTitle(),
                                    uiText("Connection to CoreHost was lost."),
                                    QMessageBox::NoButton,
                                    parent);
@@ -1017,7 +1020,7 @@ bool editServer(QWidget* parent,
                 firstInvalid->selectAll();
             }
             QMessageBox box(
-                QMessageBox::Critical, "NativeDNS", errors.join('\n'), QMessageBox::Ok, &dialog);
+                QMessageBox::Critical, appTitle(), errors.join('\n'), QMessageBox::Ok, &dialog);
             box.setObjectName("serverValidationErrorBox");
             box.exec();
             return;
@@ -1131,7 +1134,7 @@ public:
                 working_ = editor.get();
                 reload(server.id);
             } catch (const std::exception& e) {
-                QMessageBox::critical(this, "NativeDNS", e.what());
+                QMessageBox::critical(this, appTitle(), e.what());
             }
         });
         connect(edit, &QPushButton::clicked, this, [this] {
@@ -1152,7 +1155,7 @@ public:
                 working_ = editor.get();
                 reload(server.id);
             } catch (const std::exception& e) {
-                QMessageBox::critical(this, "NativeDNS", e.what());
+                QMessageBox::critical(this, appTitle(), e.what());
             }
         });
         const auto updateSelectionControls = [this, edit, clone, remove] {
@@ -1186,7 +1189,7 @@ public:
                 working_ = editor.get();
                 reload(server.id);
             } catch (const std::exception& e) {
-                QMessageBox::critical(this, "NativeDNS", e.what());
+                QMessageBox::critical(this, appTitle(), e.what());
             }
         });
         connect(remove, &QPushButton::clicked, this, [this] {
@@ -1194,7 +1197,7 @@ public:
             if (rows.size() != 1)
                 return;
             const int row = rows.front().row();
-            if (QMessageBox::question(this, "NativeDNS", uiText("Remove selected DNS server?")) !=
+            if (QMessageBox::question(this, appTitle(), uiText("Remove selected DNS server?")) !=
                 QMessageBox::Yes)
                 return;
             try {
@@ -1203,7 +1206,7 @@ public:
                 working_ = editor.get();
                 reload();
             } catch (const std::exception& e) {
-                QMessageBox::critical(this, "NativeDNS", e.what());
+                QMessageBox::critical(this, appTitle(), e.what());
             }
         });
         connect(check_, &QPushButton::clicked, this, [this] { checkSelected(); });
@@ -1295,9 +1298,6 @@ private:
                 item->setForeground(QBrush(foreground));
             }
     }
-    static nd::TestResult testServer(nd::Server server) {
-        return runDnsServerTest(std::move(server));
-    }
     void checkSelected() {
         auto rows = table_->selectionModel()->selectedRows();
         if (rows.isEmpty() && table_->currentRow() >= 0)
@@ -1312,6 +1312,8 @@ private:
     }
     void checkRows(const QModelIndexList& rows) {
         auto* pool = serverTestPool(working_.test_concurrency);
+        const std::string testTarget =
+            working_.test_target.empty() ? std::string("iana.org") : working_.test_target;
         for (const auto& index : rows) {
             const int row = index.row();
             if (row < 0 || row >= static_cast<int>(working_.servers.size()))
@@ -1322,10 +1324,10 @@ private:
             colorRow(row, palette().color(QPalette::Base), palette().color(QPalette::Text));
             QPointer<ServerDialog> self(this);
             auto cancelled = cancelled_;
-            pool->start([self, server, cancelled] {
+            pool->start([self, server, testTarget, cancelled] {
                 if (cancelled->load())
                     return;
-                auto result = testServer(server);
+                auto result = runDnsServerTest(server, testTarget);
                 if (cancelled->load())
                     return;
                 QMetaObject::invokeMethod(
@@ -2071,7 +2073,7 @@ private:
             working_ = editor.get();
             rebuildPoolTree(pool.id, 0);
         } catch (const std::exception& e) {
-            QMessageBox::critical(this, "NativeDNS", e.what());
+            QMessageBox::critical(this, appTitle(), e.what());
         }
     }
     void editSelectedPoolType() {
@@ -2092,7 +2094,7 @@ private:
             working_ = editor.get();
             rebuildPoolTree(edited.id, 0);
         } catch (const std::exception& e) {
-            QMessageBox::critical(this, "NativeDNS", e.what());
+            QMessageBox::critical(this, appTitle(), e.what());
         }
     }
     void removeSelected() {
@@ -2127,7 +2129,7 @@ private:
                 return;
             }
             if (QMessageBox::question(
-                    this, "NativeDNS", uiText("Remove selected server pool?")) != QMessageBox::Yes)
+                    this, appTitle(), uiText("Remove selected server pool?")) != QMessageBox::Yes)
                 return;
             try {
                 nd::ConfigEditor editor(working_);
@@ -2136,7 +2138,7 @@ private:
                 manualTests_.erase(poolId);
                 rebuildPoolTree();
             } catch (const std::exception& e) {
-                QMessageBox::critical(this, "NativeDNS", e.what());
+                QMessageBox::critical(this, appTitle(), e.what());
             }
         }
     }
@@ -2433,7 +2435,7 @@ bool editRule(QWidget* parent,
         if (!errors.isEmpty()) {
             if (firstInvalid)
                 firstInvalid->setFocus();
-            QMessageBox::critical(&dialog, "NativeDNS", errors.join('\n'));
+            QMessageBox::critical(&dialog, appTitle(), errors.join('\n'));
             return;
         }
         rule = std::move(candidate);
@@ -2813,11 +2815,15 @@ public:
 
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override {
         const auto base = QSortFilterProxyModel::data(index, role);
-        if (role == Qt::ToolTipRole && !cleanedLower_.isEmpty() && winningRuleId_ != 0 &&
-            index.isValid() && index.column() != 2 &&
-            index.data(ruleIdRole).toUInt() == winningRuleId_ &&
-            base.toString().isEmpty()) {
-            return uiText("First enabled matching rule");
+        if ((role == Qt::BackgroundRole || role == Qt::ToolTipRole) &&
+            !cleanedLower_.isEmpty() && winningRuleId_ != 0 && index.isValid() &&
+            QSortFilterProxyModel::data(index, ruleIdRole).toUInt() == winningRuleId_) {
+            if (role == Qt::BackgroundRole && !base.isValid()) {
+                const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+                return QBrush(dark ? QColor(34, 64, 48) : QColor(225, 245, 230));
+            }
+            if (role == Qt::ToolTipRole && index.column() != 2 && base.toString().isEmpty())
+                return uiText("First enabled matching rule");
         }
         return base;
     }
@@ -3046,7 +3052,7 @@ public:
                 return;
             if (working_.rules[static_cast<size_t>(row)].is_default) {
                 QMessageBox::information(
-                    this, "NativeDNS", uiText("Default rule cannot be removed."));
+                    this, appTitle(), uiText("Default rule cannot be removed."));
                 return;
             }
             apply([&](nd::ConfigEditor& editor) {
@@ -3115,7 +3121,7 @@ private:
             working_ = editor.get();
             reload(selectedId);
         } catch (const std::exception& e) {
-            QMessageBox::critical(this, "NativeDNS", e.what());
+            QMessageBox::critical(this, appTitle(), e.what());
         }
     }
     std::unordered_set<uint32_t> selectedRuleIds(const QModelIndex& clicked) const {
@@ -3154,17 +3160,23 @@ private:
             searchStatus_->setText(uiText("No matches -> Default"));
             searchStatus_->setToolTip({});
         } else {
-            searchStatus_->setText(uiText("%1 of %2").arg(matched).arg(totalCustom));
-            QString tip;
+            QString winnerName;
             if (const uint32_t winId = proxy_->winningRuleId()) {
                 for (const auto& rule : working_.rules) {
                     if (rule.id == winId) {
-                        tip = uiText("First matching rule: %1").arg(q(rule.name));
+                        winnerName = q(rule.name);
                         break;
                     }
                 }
             }
-            searchStatus_->setToolTip(tip);
+            if (!winnerName.isEmpty()) {
+                searchStatus_->setText(
+                    uiText("%1 of %2 • First: %3").arg(matched).arg(totalCustom).arg(winnerName));
+                searchStatus_->setToolTip(uiText("First matching rule: %1").arg(winnerName));
+            } else {
+                searchStatus_->setText(uiText("%1 of %2").arg(matched).arg(totalCustom));
+                searchStatus_->setToolTip({});
+            }
         }
         searchStatus_->setVisible(true);
     }
@@ -3539,7 +3551,7 @@ void NativeDnsWindow::buildUi() {
             uiText("Domain to test:"), QLineEdit::Normal, q(config_.test_target), &accepted).trimmed();
         if (!accepted || host.isEmpty()) return;
         try { (void)nd::normalize_host(s(host)); }
-        catch (const std::exception& error) { QMessageBox::warning(this, "NativeDNS", q(error.what())); return; }
+        catch (const std::exception& error) { QMessageBox::warning(this, appTitle(), q(error.what())); return; }
         auto* process = new QProcess(this);
         auto* progress = new QProgressDialog(uiText("Collecting diagnostic report..."), QString{}, 0, 0, this);
         progress->setCancelButton(nullptr); progress->setWindowModality(Qt::WindowModal);
@@ -3557,7 +3569,7 @@ void NativeDnsWindow::buildUi() {
             } else
                 QMessageBox::warning(
                     this,
-                    "NativeDNS",
+                    appTitle(),
                     uiText("Diagnostic collection failed. Check the logs folder."));
         };
         connect(process, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) { finish(code == 0 && status == QProcess::NormalExit); });
@@ -3704,7 +3716,7 @@ void NativeDnsWindow::buildUi() {
     tray_ = new QSystemTrayIcon(trayIcon, this);
     tray_->setToolTip(QString::fromLatin1(nd::build::app_name));
     auto* trayMenu = new QMenu(this);
-    auto* open = addAction(trayMenu, "Open NativeDNS");
+    auto* open = addAction(trayMenu, nd::build::is_dev ? "Open NativeDNS Dev" : "Open NativeDNS");
     QFont openFont = open->font();
     openFont.setBold(true);
     open->setFont(openFont);
@@ -3785,7 +3797,7 @@ void NativeDnsWindow::buildUi() {
     });
 
     connect(newCfg, &QAction::triggered, this, [this] {
-        if (QMessageBox::question(this, "NativeDNS", uiText("Create a new configuration?")) ==
+        if (QMessageBox::question(this, appTitle(), uiText("Create a new configuration?")) ==
             QMessageBox::Yes) {
             config_ = nd::default_config();
             if (applyConfiguration())
@@ -3866,6 +3878,9 @@ void NativeDnsWindow::attachUpdateInstaller(UpdateDialog* dialog) {
 #else
     dialog->setDistributionKind(nd::platform::distribution_kind());
 #endif
+    dialog->setAutoUpdateEnabled(!nd::build::is_dev);
+    if (nd::build::is_dev)
+        return;
     dialog->setInstallHandler(
         [this](const ReleaseAsset&, const QString& downloadedPath, QString& error) -> bool {
 #ifdef _WIN32
@@ -4138,7 +4153,7 @@ bool NativeDnsWindow::restartCore() {
     }
     reloadRejected_ = true;
     appendLocalLog(uiText("DNS configuration reload failed: ") + outcome->error, true);
-    showCriticalAlert(this, "NativeDNS", outcome->error);
+    showCriticalAlert(this, appTitle(), outcome->error);
     return false;
 }
 void NativeDnsWindow::requestCoreRestart() {
@@ -4297,7 +4312,7 @@ void NativeDnsWindow::importConfiguration() {
             config_ = nd::import_yoga(path).config;
         }
         if (applyConfiguration())
-            QMessageBox::information(this, "NativeDNS", uiText(configurationConfirmed_
+            QMessageBox::information(this, appTitle(), uiText(configurationConfirmed_
                 ? "Configuration imported." : "Configuration saved; CoreHost confirmation is pending."));
     } catch (const std::exception& e) {
         showCriticalAlert(this, uiText("Import"), e.what());
@@ -4483,7 +4498,7 @@ void NativeDnsWindow::startCore(bool transparent, bool reportFailure) {
                         self->setStatusText(uiText("Core: stopped"), true);
                         self->appendLocalLog(uiText("Core startup failed: ") + failure, true);
                         if (reportFailure)
-                            showCriticalAlert(self, "NativeDNS", failure);
+                            showCriticalAlert(self, appTitle(), failure);
                         return;
                     }
                     if (scheduledDebug)
@@ -4908,7 +4923,7 @@ void NativeDnsWindow::exitApplication(bool force) {
                     self->showAndActivate(QStringLiteral("exit_failure"));
                     self->appendLocalLog(failure, true);
                     showCriticalAlert(self,
-                                      "NativeDNS",
+                                      appTitle(),
                                       uiText("CoreHost could not be terminated.") + "\n\n" +
                                           failure);
                     return;

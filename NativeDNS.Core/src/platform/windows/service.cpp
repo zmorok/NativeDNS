@@ -4,6 +4,7 @@
 #include <nativedns/host.hpp>
 #include <nativedns/ipc.hpp>
 #include <nativedns/logger.hpp>
+#include <nativedns/network.hpp>
 #include <nativedns/platform.hpp>
 #include <windows.h>
 #include <sddl.h>
@@ -181,7 +182,8 @@ DWORD WINAPI service_ctrl_handler(DWORD control, DWORD event_type, LPVOID, LPVOI
         case SERVICE_CONTROL_INTERROGATE:
             return NO_ERROR;
         case SERVICE_CONTROL_POWEREVENT:
-            (void)event_type;
+            if (event_type == PBT_APMRESUMEAUTOMATIC || event_type == PBT_APMRESUMESUSPEND)
+                NetworkMonitor::shared().notify_power_resume();
             return NO_ERROR;
         default:
             return ERROR_CALL_NOT_IMPLEMENTED;

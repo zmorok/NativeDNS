@@ -72,6 +72,7 @@ public:
                           QNetworkAccessManager* network = nullptr);
     ~UpdateDialog() override;
     void setDistributionKind(nd::platform::DistributionKind kind);
+    void setAutoUpdateEnabled(bool enabled);
     void setDownloadDirectory(const QString& directory);
     void setInstallHandler(InstallHandler handler);
     void setStartupUpdateAvailableHandler(std::function<void(const QString& version)> handler);
@@ -137,4 +138,5 @@ private:
     QPushButton* retry_;
     bool quiet_ = false;
     bool newerAvailable_ = false;
+    bool autoUpdateEnabled_ = true;
 };

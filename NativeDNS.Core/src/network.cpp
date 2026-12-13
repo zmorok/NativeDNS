@@ -259,6 +259,10 @@ void NetworkMonitor::poll_once() {
     const bool resumed = power_resumed || suspend_ms >= resume_threshold_ms;
     refresh(resumed, resumed ? suspend_ms : 0, power_resumed);
 }
+void NetworkMonitor::notify_power_resume() noexcept {
+    resume_pending_.store(true, std::memory_order_release);
+    changed_.notify_all();
+}
 NetworkSnapshotPtr NetworkMonitor::snapshot() const {
     return snapshot_.load();
 }
