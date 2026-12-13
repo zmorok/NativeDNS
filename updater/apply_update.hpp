@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <stdexcept>
 #include <string>
 
 namespace nd::updater {
@@ -28,6 +29,19 @@ struct UpdaterLogPaths {
 UpdaterLogPaths resolve_updater_log_paths(const std::filesystem::path& install_dir,
                                           const std::filesystem::path& fallback_dir = {});
 void append_updater_log(const std::filesystem::path& log_path, const std::string& message);
+
+class UpdateCancelledError : public std::runtime_error {
+public:
+    explicit UpdateCancelledError(const std::string& message, uint32_t exit_code = 0)
+        : std::runtime_error(message), exit_code_(exit_code) {}
+
+    uint32_t exit_code() const noexcept { return exit_code_; }
+
+private:
+    uint32_t exit_code_ = 0;
+};
+
+bool is_inno_setup_cancelled_exit_code(uint32_t exit_code) noexcept;
 
 std::string format_inno_setup_exit_error(uint32_t exit_code, bool russian_ui = false);
 

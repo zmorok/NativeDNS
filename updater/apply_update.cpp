@@ -409,6 +409,10 @@ void append_updater_log(const std::filesystem::path& log_path, const std::string
     }
 }
 
+bool is_inno_setup_cancelled_exit_code(uint32_t exit_code) noexcept {
+    return exit_code == 2;
+}
+
 std::string format_inno_setup_exit_error(uint32_t exit_code, bool russian_ui) {
     switch (exit_code) {
         case 1:
@@ -488,7 +492,7 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
 
     SHELLEXECUTEINFOW info{sizeof(info)};
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
-    info.lpVerb = L"open";
+    info.lpVerb = L"runas";
     info.lpFile = setup_exe.c_str();
     info.lpParameters = params.c_str();
     info.lpDirectory = setup_exe.parent_path().c_str();
@@ -499,12 +503,13 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
         append_updater_log(updater_log_path,
                            "ShellExecuteExW failed: Win32=" + std::to_string(err));
         if (err == ERROR_CANCELLED) {
-            throw std::runtime_error(text_utf8(
-                russian_ui,
-                "Installer stage cancelled: administrator elevation (UAC) was declined or timed "
-                "out.",
-                "Этап установки: запрос прав администратора (UAC) был отклонён или истёк по "
-                "времени."));
+            throw UpdateCancelledError(
+                text_utf8(russian_ui,
+                          "Installer stage cancelled: administrator elevation (UAC) was declined "
+                          "or timed out.",
+                          "Этап установки: запрос прав администратора (UAC) был отклонён или "
+                          "истёк по времени."),
+                0);
         }
         throw std::runtime_error(
             text_utf8(russian_ui,
@@ -527,8 +532,11 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
     append_updater_log(updater_log_path,
                        "Installer process exited with code " + std::to_string(exit_code));
     if (exit_code != 0) {
-        throw std::runtime_error(
-            format_inno_setup_exit_error(static_cast<uint32_t>(exit_code), russian_ui));
+        const auto code = static_cast<uint32_t>(exit_code);
+        const std::string message = format_inno_setup_exit_error(code, russian_ui);
+        if (is_inno_setup_cancelled_exit_code(code))
+            throw UpdateCancelledError(message, code);
+        throw std::runtime_error(message);
     }
 }
 

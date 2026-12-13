@@ -42,6 +42,8 @@ struct UiState {
     std::wstring status_text;
     int percent = 0;
     bool failed = false;
+    bool cancelled = false;
+    bool relaunched_previous = false;
     std::wstring error_text;
 };
 
@@ -383,6 +385,30 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             nd::updater::append_updater_log(log_paths.updater_log, "Relaunching NativeDNS...");
             nd::updater::relaunch_application(opt.install_dir, opt.relaunch_args, opt.russian);
             nd::updater::append_updater_log(log_paths.updater_log, "Updater finished successfully.");
+        } catch (const nd::updater::UpdateCancelledError& error) {
+            nd::updater::append_updater_log(log_paths.updater_log,
+                                            std::string("Updater cancelled: ") + error.what());
+            bool relaunched = false;
+            try {
+                post_progress(100,
+                              opt.russian ? L"Возврат к текущей версии NativeDNS..."
+                                          : L"Restarting current NativeDNS...");
+                nd::updater::relaunch_application(
+                    opt.install_dir, opt.relaunch_args, opt.russian);
+                relaunched = true;
+                nd::updater::append_updater_log(
+                    log_paths.updater_log, "Previous NativeDNS version relaunched after cancel.");
+            } catch (const std::exception& relaunch_err) {
+                nd::updater::append_updater_log(
+                    log_paths.updater_log,
+                    std::string("Failed to relaunch NativeDNS after cancel: ") +
+                        relaunch_err.what());
+            }
+            std::lock_guard lock(ui.mutex);
+            ui.failed = true;
+            ui.cancelled = true;
+            ui.relaunched_previous = relaunched;
+            ui.error_text = widen_utf8(error.what());
         } catch (const std::exception& error) {
             nd::updater::append_updater_log(log_paths.updater_log,
                                             std::string("Updater failed: ") + error.what());
@@ -408,10 +434,32 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
 
     if (ui.failed) {
         if (!opt.quiet) {
-            const std::wstring prefix =
-                opt.russian ? L"Не удалось установить обновление:\n\n"
-                            : L"Failed to apply the update:\n\n";
-            std::wstring body = prefix + ui.error_text;
+            std::wstring body;
+            if (ui.cancelled) {
+                const std::wstring prefix =
+                    opt.russian ? L"Обновление не было установлено:\n\n"
+                                : L"The update was not installed:\n\n";
+                body = prefix + ui.error_text;
+                if (ui.relaunched_previous) {
+                    body += opt.russian
+                                ? L"\n\nПредыдущая версия NativeDNS запущена снова. Вы можете "
+                                  L"повторить установку через «Проверить обновления»."
+                                : L"\n\nThe previous version of NativeDNS has been restarted. You "
+                                  L"can retry via \"Check for updates\".";
+                } else {
+                    body += opt.russian
+                                ? L"\n\nНе удалось автоматически перезапустить NativeDNS. "
+                                  L"Запустите приложение вручную и повторите установку через "
+                                  L"«Проверить обновления»."
+                                : L"\n\nCould not restart NativeDNS automatically. Please start "
+                                  L"it manually and retry via \"Check for updates\".";
+                }
+            } else {
+                const std::wstring prefix =
+                    opt.russian ? L"Не удалось установить обновление:\n\n"
+                                : L"Failed to apply the update:\n\n";
+                body = prefix + ui.error_text;
+            }
             if (!log_paths.updater_log.empty()) {
                 body += opt.russian ? L"\n\nЛог обновления:\n" : L"\n\nUpdater log:\n";
                 body += log_paths.updater_log.wstring();
@@ -426,7 +474,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
             MessageBoxW(nullptr,
                         body.c_str(),
                         title,
-                        MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+                        MB_OK | (ui.cancelled ? MB_ICONWARNING : MB_ICONERROR) | MB_SETFOREGROUND);
         }
         return 1;
     }

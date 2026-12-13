@@ -353,6 +353,20 @@ void test_inno_setup_exit_error_messages() {
     }
 }
 
+void test_cancellation_error_classification() {
+    if (!nd::updater::is_inno_setup_cancelled_exit_code(2))
+        throw std::runtime_error("Expected exit code 2 to be classified as cancelled");
+    for (uint32_t code : {0u, 1u, 3u, 4u, 5u, 6u, 7u, 8u}) {
+        if (nd::updater::is_inno_setup_cancelled_exit_code(code))
+            throw std::runtime_error("Did not expect non-2 exit code to be classified as UAC/pre-install cancel");
+    }
+
+    const nd::updater::UpdateCancelledError err("UAC cancelled", 2);
+    const std::runtime_error& as_base = err;
+    if (std::string(as_base.what()) != "UAC cancelled" || err.exit_code() != 2)
+        throw std::runtime_error("UpdateCancelledError did not preserve message or exit code");
+}
+
 } // namespace
 
 int main() {
@@ -364,6 +378,7 @@ int main() {
         test_inno_setup_arguments();
         test_inno_setup_exit_error_messages();
         test_updater_logging(temp.path);
+        test_cancellation_error_classification();
         std::cout << "updater_tests: PASS\n";
         return 0;
     } catch (const std::exception& error) {
