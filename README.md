@@ -21,14 +21,19 @@ the GUI before switching modes. Internal runtime modules and DLLs live under `bi
 `NativeDNS.exe --collect --host example.com` to collect an issue report.
 See [build and diagnostics](docs/BUILD.md) for details.
 
-## Distribution
+## Download
 
+The Windows release package for [v0.5.0](https://github.com/zmorok/NativeDNS/releases/tag/v0.5.0):
+
+- [Windows x64 installer](https://github.com/zmorok/NativeDNS/releases/download/v0.5.0/NativeDNS-0.5.0-windows-x64-setup.exe)
+
+These release packages require Windows 10 or Windows 11 x64.
 Windows 10/11 x64 releases are distributed through the Inno Setup installer
 (`NativeDNS-<version>-windows-x64-setup.exe`), which installs the `NativeDNS Service`,
 grants non-UAC local user start/stop rights on the service, migrates prior configuration
-to `%ProgramData%\NativeDNS\config-nativedns.<version>.xml`, and removes legacy
-0.4.x Scheduled Tasks. Side-by-side Dev builds (`NATIVEDNS_DEV_BUILD=ON`) produce
-`NativeDNS-<version>-dev-windows-x64-setup.exe`.
+to `%ProgramData%\NativeDNS\config-nativedns.<version>.xml`, stops running legacy 0.4.x
+Portable instances, and removes old Scheduled Tasks and Portable directories. Side-by-side
+Dev builds (`NATIVEDNS_DEV_BUILD=ON`) produce `NativeDNS-<version>-dev-windows-x64-setup.exe`.
 
 ## Features
 

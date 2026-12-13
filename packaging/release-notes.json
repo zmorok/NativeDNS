@@ -413,5 +413,30 @@
     "category": "other",
     "en": "Switched the Windows GUI to a service controller model: exiting the GUI keeps NativeDNS Service running, and Windows releases now distribute only the installer (0.4.9 Portable users should download the Windows installer; existing configuration is migrated automatically).",
     "ru": "Интерфейс Windows переведён на управление службой: выход из GUI оставляет NativeDNS Service работать в фоне, а для Windows теперь выпускается только установщик (пользователям 0.4.9 Portable необходимо скачать установщик Windows; текущая конфигурация перенесётся автоматически)."
+  },
+  "060428a51e3b33c0973d614962dd65449d6b4a6a": {
+    "category": "other",
+    "en": "Updated the Windows installer and Updater.exe for NativeDNS Service, added side-by-side Prod/Dev installer flavors, and removed Windows Portable archives from release manifests.",
+    "ru": "Установщик Windows и Updater.exe обновлены для работы со службой NativeDNS Service, добавлены параллельные Prod/Dev-установщики, а Windows Portable-архивы исключены из манифеста обновлений."
+  },
+  "a4122af86badf8077f3da9160ff5c2726fff2959": {
+    "category": "other",
+    "en": "Fixed Inno Setup preprocessor comparison for Prod and Dev installer builds.",
+    "ru": "Исправлено сравнение параметра DevBuild в препроцессоре сценария Inno Setup."
+  },
+  "5bf82fbe7ce178c8b93b8853a5d83fa724f642c2": {
+    "category": "other",
+    "en": "Added automatic stopping of running 0.4.x Portable instances and safe cleanup of legacy Portable directories during Windows setup.",
+    "ru": "Добавлена автоматическая остановка запущенных копий 0.4.x Portable и безопасное удаление старой папки Portable при установке на Windows."
+  },
+  "ae4fe4df348b8f100e2ab09d79ac068edd893791": {
+    "category": "other",
+    "en": "Added a Hostnames search bar with wildcard domain matching to the Rules dialog and Test / Test All server check buttons to Server Pools.",
+    "ru": "В окно Rules добавлена строка поиска по Hostnames с поддержкой подстановки доменов, а в Server Pools — кнопки «Проверить» и «Проверить все»."
+  },
+  "a96cf902d0fa7a93c6bc0dd6c793d952c4f6e160": {
+    "category": "other",
+    "en": "Launched GUI as the original user after setup, wired service power-resume events to NetworkMonitor, disabled Prod auto-updates in Dev builds, honored testTarget in DNS Servers tests, and highlighted the first matching rule in Rules search.",
+    "ru": "Запуск GUI после установки переведён на обычного пользователя, добавлен проброс событий выхода из сна в службе, отключено автообновление Prod в Dev-сборке, учтён testTarget в окне DNS Servers и добавлено выделение первого сработавшего правила в поиске Rules."
   }
 }
