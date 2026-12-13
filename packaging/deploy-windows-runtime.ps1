@@ -2,7 +2,8 @@
 param(
     [Parameter(Mandatory)][string]$PackageDirectory,
     [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
-    [string]$QtBinDirectory = $(if ($env:QT_ROOT) { Join-Path $env:QT_ROOT 'bin' })
+    [string]$QtBinDirectory = $(if ($env:QT_ROOT) { Join-Path $env:QT_ROOT 'bin' }),
+    [switch]$DevBuild
 )
 $ErrorActionPreference = 'Stop'
 $package = (Resolve-Path -LiteralPath $PackageDirectory).Path
@@ -32,7 +33,9 @@ if ($Configuration -eq 'Debug') {
     if (-not $ucrt) { throw 'Debug UCRT was not found in the Windows SDK' }
     Copy-Item -LiteralPath $ucrt -Destination $bin -Force
 }
-foreach ($relative in 'NativeDNS.exe','Updater.exe','bin\NativeDNS.GUI.dll','bin\NativeDNS.CoreHost.dll','bin\NativeDNS.Cli.dll','bin\NativeDNS.Diagnostics.dll','bin\Qt6Core.dll','bin\drivers\WinDivert64.sys','bin\plugins\platforms\qwindows.dll') {
+$guiExe = if ($DevBuild) { 'NativeDNS-Dev.exe' } else { 'NativeDNS.exe' }
+$serviceExe = if ($DevBuild) { 'bin\NativeDNS-Dev.Service.exe' } else { 'bin\NativeDNS.Service.exe' }
+foreach ($relative in $guiExe,'Updater.exe',$serviceExe,'bin\NativeDNS.GUI.dll','bin\NativeDNS.CoreHost.dll','bin\NativeDNS.Cli.dll','bin\NativeDNS.Diagnostics.dll','bin\Qt6Core.dll','bin\drivers\WinDivert64.sys','bin\plugins\platforms\qwindows.dll') {
     if ($Configuration -eq 'Debug') { $relative = $relative.Replace('Qt6Core.dll','Qt6Cored.dll').Replace('qwindows.dll','qwindowsd.dll') }
     if (-not (Test-Path -LiteralPath (Join-Path $package $relative) -PathType Leaf)) { throw "Incomplete package: $relative" }
 }

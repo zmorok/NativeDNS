@@ -40,7 +40,7 @@ foreach ($binary in $binaries) {
     foreach ($dependency in $dependencies) {
         if ($dependency -match '^(QT6|LIBSODIUM|MSVCP\d|VCRUNTIME\d|CONCRT\d|VCCORLIB\d|UCRTBASED\.DLL)') {
             if (-not (Test-Path -LiteralPath (Join-Path $package ("bin/" + $dependency)))) { throw "Missing bundled dependency $dependency for $relative" }
-            if ($relative -in @('NativeDNS.exe','Updater.exe')) { throw "Root executable has an external runtime dependency: $dependency" }
+            if ($relative -in @('NativeDNS.exe','NativeDNS-Dev.exe','Updater.exe','bin/NativeDNS.Service.exe','bin/NativeDNS-Dev.Service.exe')) { throw "Root executable has an external runtime dependency: $dependency" }
         }
     }
     $headers = (& $dumpbin /HEADERS $binary.FullName 2>&1) -join "`n"

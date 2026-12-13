@@ -1,4 +1,5 @@
 #include "apply_update.hpp"
+#include <nativedns/build_identity.hpp>
 
 #include <windows.h>
 #include <commctrl.h>
@@ -43,6 +44,15 @@ struct UiState {
     bool failed = false;
     std::wstring error_text;
 };
+
+std::wstring widen_ascii(const char* value) {
+    if (!value)
+        return {};
+    std::wstring out;
+    for (const char* p = value; *p; ++p)
+        out.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*p)));
+    return out;
+}
 
 std::wstring widen_utf8(const std::string& text) {
     if (text.empty())
@@ -212,7 +222,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
     const int height = 135;
     const int x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
     const int y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-    const wchar_t* title = opt.russian ? L"Обновление NativeDNS" : L"Updating NativeDNS";
+    const std::wstring title_str =
+        opt.russian ? (L"Обновление " + widen_ascii(nd::build::app_name))
+                    : (L"Updating " + widen_ascii(nd::build::app_name));
+    const wchar_t* title = title_str.c_str();
 
     ui.hwnd = CreateWindowExW(WS_EX_APPWINDOW,
                               cls_name,

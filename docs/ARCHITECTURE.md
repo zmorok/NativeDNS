@@ -33,45 +33,30 @@ NativeDNS.Core
 
 ```text
 NativeDNS/
-├── NativeDNS.exe
-├── NativeDNS.Debug.exe
-├── app/
-│   ├── bin/
-│   │   ├── NativeDNS.GUI.exe
-│   │   ├── NativeDNS.CoreHost.exe
-│   │   ├── NativeDNS.Diagnostics.exe
-│   │   ├── NativeDNS.Cli.exe       internal CLI worker
-│   │   ├── nativednsctl.exe        static console bootstrap
-│   │   └── qt.conf
-│   ├── lib/                      Qt, libsodium and MSVC runtime DLLs
-│   └── drivers/windivert/        WinDivert.dll and WinDivert64.sys
-├── docs/                         README, build/config documentation and package checksums
-├── examples/
-├── licenses/
-├── logs/                         runtime logs, diagnostic reports and ZIPs
-├── generic/
-├── iconengines/
-├── imageformats/
-├── networkinformation/
-├── platforms/
-├── styles/
-└── tls/                          Qt plugin directories
+├── NativeDNS.exe                     (NativeDNS-Dev.exe in Dev builds)
+├── Updater.exe
+├── bin/
+│   ├── NativeDNS.Service.exe         (NativeDNS-Dev.Service.exe in Dev builds)
+│   ├── NativeDNS.GUI.dll
+│   ├── NativeDNS.CoreHost.dll
+│   ├── NativeDNS.Cli.dll
+│   ├── NativeDNS.Diagnostics.dll
+│   ├── distribution
+│   ├── qt.conf
+│   ├── *.dll                         Qt, libsodium and MSVC runtime DLLs
+│   ├── drivers/                      WinDivert.dll and WinDivert64.sys
+│   └── plugins/                      Qt plugin directories
+├── docs/                             README, build/config documentation and package checksums
+└── logs/                             runtime logs, diagnostic reports and ZIPs
 ```
 
-The two root executables are native static-CRT bootstraps, sharing the GUI
-instance identity. Each configures its process-local DLL directory before
-starting a module. `--core-host`, `--collect` and `--cli` dispatch to the appropriate
-worker. Elevation and Scheduled Task actions target the root bootstrap as well,
-so the UAC broker need not inherit a DLL path. `qt.conf` resolves plugin folders
-from the package root. No global PATH, registry DLL search setting or hosts file
-is changed by module loading. Keep the complete tree together when moving it.
-
-The application root is separate from its binary directory: logs resolve under
-the package root, CoreHost resolves beside the internal GUI, WinDivert resolves
-under `app/drivers/windivert`, and the user XML remains under LOCALAPPDATA.
-Development builds and Linux retain their existing executable directory layout.
-The diagnostic collector is an application-layer Qt Core utility; the DNS Core
-and CoreHost remain independent of Qt.
+The root `NativeDNS.exe` launcher and `bin/NativeDNS.Service.exe` service launcher are
+static-CRT executables that configure the private `bin/` DLL search directory before
+loading runtime modules (`NativeDNS.GUI.dll`, `NativeDNS.CoreHost.dll`, `NativeDNS.Cli.dll`,
+`NativeDNS.Diagnostics.dll`). `qt.conf` resolves Qt plugins under `bin/plugins/`. No global
+`PATH` or registry DLL search setting is altered. Windows configuration files live under
+`%ProgramData%\NativeDNS\config-nativedns.<version>.xml` (`NativeDNS-Dev` for Dev builds),
+shared between the `LocalSystem` service and the unprivileged desktop GUI.
 
 ## Responsibilities
 
@@ -152,8 +137,9 @@ Platform-specific networking headers should not leak into shared business logic.
 - Winsock networking;
 - WinDivert transparent interception;
 - local proxy/TCP reflection support;
-- Named Pipe IPC;
-- Task Scheduler autostart;
+- Named Pipe IPC with Session 0 DACLs (`SY`/`BA`/`IU`);
+- Windows Service lifecycle (`NativeDNSService` / `NativeDNSServiceDev`) with non-UAC local user start/stop permissions;
+- HKCU `Run` autostart for the tray GUI;
 - Windows filesystem/process/network primitives.
 
 ### Linux
@@ -191,14 +177,12 @@ Expected behavior:
 
 - a second GUI launch activates the existing instance;
 - `Hide to tray` is persisted as a boolean UI setting;
-- CoreHost starts automatically with every GUI instance and remains active while the GUI is visible or in the tray;
-- the toolbar and tray offer Restart, which reloads routing state without stopping DNS interception; if CoreHost is absent, the GUI launches it;
-- GUI startup does not wait for secure hostname resolution. CoreHost starts offline, and bootstrap failures affect only the selected upstream; after three failed status polls the GUI makes up to three relaunch attempts, at least five seconds apart;
-- the Restart action performs IPC reload in a worker so the GUI and tray remain responsive during endpoint preparation;
-- only a full application exit shuts CoreHost down permanently;
-- close hides the window only when tray mode is enabled and a tray is available;
-- otherwise close performs a full application exit and shuts down CoreHost;
-- explicit Exit always performs full shutdown.
+- on Windows, DNS interception runs inside the `NativeDNS Service` Windows service (`NativeDNS.Service.exe --service`), started automatically by SCM and controllable without UAC via Interactive Users (`IU`) service ACLs;
+- closing the Windows GUI with `Hide to tray` enabled hides it to the tray; exiting the Windows GUI closes only the controller UI and keeps `NativeDNS Service` running in the background;
+- on Linux, CoreHost starts with the GUI, and explicit Exit (or close without tray) shuts down CoreHost;
+- GUI startup does not wait for secure hostname resolution;
+- the Restart action performs IPC reload in a worker (or starts the service/CoreHost if stopped) so the GUI and tray remain responsive;
+- close hides the window only when tray mode is enabled and a tray is available.
 
 The tray icon is an application resource, not an empty platform-provided icon.
 
@@ -207,9 +191,11 @@ remains unique per user/session. The OS releases the process lock after a crash.
 Network monitoring advances its context generation after a polling gap longer
 than five seconds, including suspend/resume, even when adapter data is unchanged.
 
-On Windows, paired Scheduled Tasks start the elevated CoreHost through `NativeDNS.exe --core-host` and the desktop GUI through `NativeDNS.exe --background`. The normal tray GUI can also start the registered Core task on demand; a diagnostic launch passes `--diagnostics` through the elevation bootstrap. The GUI stays unprivileged.
-
-The unprivileged GUI scheduled task retries an abnormal exit up to three times at one-minute intervals. A normal explicit Exit returns success and is not restarted. Unhandled C++ termination is recorded as `GUI_TERMINATED` in the standard diagnostic log before the process aborts.
+On Windows, the installer registers `NativeDNS Service` (`SERVICE_AUTO_START`, automatic
+failure recovery) and optionally adds an HKCU `Run` entry launching `NativeDNS.exe --background`
+so the desktop user gets the tray UI at logon while the GUI remains unprivileged.
+Legacy 0.4.x Scheduled Tasks (`NativeDNSCore` / `NativeDNSGUI`) are cleaned up during installation.
+Unhandled C++ termination is recorded as `GUI_TERMINATED` in the standard diagnostic log before the process aborts.
 
 ## Configuration persistence
 
@@ -271,13 +257,9 @@ not proof of interception interference. Enumeration failures and limits are
 explicit. Ordinary security products and unrelated WFP filters are not blanket
 classified as conflicts.
 
-Normal and Debug startup both try the validated existing Scheduled Task before
-requesting elevation. Validation includes the current interactive principal,
-owner, elevation level, one executable action, exact executable/config arguments
-and working directory. Debug can be applied through IPC after scheduled startup;
-its early events retain the task's initial logging profile. Direct Debug startup
-still captures early initialization. An existing CoreHost with unavailable IPC
-prevents duplicate launches.
+Diagnostic builds (or `--diagnostics`) connect to the active service/CoreHost over IPC
+and apply diagnostic logging, while local GUI/service startup captures events to `logs/`.
+An existing CoreHost/service lock with unavailable IPC prevents duplicate instances.
 
 The file writer publishes its actual state rather than a cached enabled flag.
 Portable `logs` is preferred; failed initialization falls back to the user's

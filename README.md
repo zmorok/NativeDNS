@@ -11,23 +11,24 @@ NativeDNS.GUI    Qt 6 Widgets desktop application
 
 `NativeDNS.Core` does not depend on Qt.
 
-Windows packages start through a single `NativeDNS.exe` entry point (normal GUI,
-`--diagnostics` for full diagnostic logging, `--cli` for CLI tools, `--collect`
-for diagnostic reports). Normal and diagnostic modes share one running instance;
-exit before switching modes. Internal runtime modules and DLLs are under `bin/`,
-`Updater.exe` handles in-app updates, and logs and diagnostic ZIPs are under
+Windows installations start the GUI through `NativeDNS.exe` (`--diagnostics` for full
+diagnostic logging, `--cli` for CLI tools, `--collect` for diagnostic reports) while
+packet interception runs in the `NativeDNS Service` Windows service hosted by
+`bin/NativeDNS.Service.exe`. Normal and diagnostic GUI launches share one instance; exit
+the GUI before switching modes. Internal runtime modules and DLLs live under `bin/`,
+`Updater.exe` handles in-app installer updates, and logs and diagnostic ZIPs are under
 `logs/`. Use **Diagnostics > Collect diagnostic report...** or
 `NativeDNS.exe --collect --host example.com` to collect an issue report.
 See [build and diagnostics](docs/BUILD.md) for details.
 
-## Download
+## Distribution
 
-The Windows release packages for [v0.4.9](https://github.com/zmorok/NativeDNS/releases/tag/v0.4.9):
-
-- [Windows x64 installer](https://github.com/zmorok/NativeDNS/releases/download/v0.4.9/NativeDNS-0.4.9-windows-x64-setup.exe)
-- [Windows x64 portable ZIP](https://github.com/zmorok/NativeDNS/releases/download/v0.4.9/NativeDNS-0.4.9-windows-x64-portable.zip)
-
-These release packages require Windows 10 or Windows 11 x64.
+Windows 10/11 x64 releases are distributed through the Inno Setup installer
+(`NativeDNS-<version>-windows-x64-setup.exe`), which installs the `NativeDNS Service`,
+grants non-UAC local user start/stop rights on the service, migrates prior configuration
+to `%ProgramData%\NativeDNS\config-nativedns.<version>.xml`, and removes legacy
+0.4.x Scheduled Tasks. Side-by-side Dev builds (`NATIVEDNS_DEV_BUILD=ON`) produce
+`NativeDNS-<version>-dev-windows-x64-setup.exe`.
 
 ## Features
 
@@ -46,13 +47,13 @@ Current Core functionality includes:
 - real DNS server tests with RTT/error reporting;
 - server pools (`Redundancy` with background RTT monitoring and failover, and `Load Balancing` with random selection and failover);
 - live and file logging;
-- background CoreHost (`NativeDNS.exe --core-host` / `bin/NativeDNS.CoreHost.dll` on Windows, `NativeDNSCoreHost` on Linux);
-- IPC between GUI/tools and CoreHost;
-- in-app update download, SHA-256 verification, and installation on Windows (`Updater.exe`) for both Portable and Executable builds.
+- background interception service (`NativeDNS Service` via `bin/NativeDNS.Service.exe` on Windows, `NativeDNSCoreHost` on Linux);
+- IPC between GUI/tools and service/CoreHost;
+- in-app update download, SHA-256 verification, and installer execution on Windows (`Updater.exe`).
 
 Platform integration:
 
-- **Windows:** Winsock, Named Pipes, WinDivert transparent interception, Task Scheduler autostart/elevation flow.
+- **Windows:** Winsock, Named Pipes with Session 0 ACLs, WinDivert transparent interception, Windows Service (`NativeDNS Service`), HKCU tray autostart.
 - **Linux:** POSIX sockets, Unix Domain Sockets, nftables redirect backend, XDG autostart, `pkexec` for privileged CoreHost startup.
 
 The production desktop UI uses **Qt 6 Widgets** on both platforms.
@@ -93,20 +94,19 @@ an up-to-date version or a failed check stays silent. Manual checks still show r
 
 ## Application lifecycle
 
-NativeDNS is designed around one GUI instance and one CoreHost instance.
+NativeDNS is designed around one GUI instance and one background CoreHost/service instance.
 
-- Starting `NativeDNS` again should activate the existing GUI instead of creating another full instance.
+- Starting `NativeDNS` again activates the existing GUI instead of creating another full instance.
 - Opening the GUI, restoring it from the tray and showing a dialog bring the relevant window to the foreground. An open modal dialog keeps activation priority; background autostart keeps the main window hidden.
 - `Hide to tray` is a persistent flag.
-- With `Hide to tray` enabled, closing the window hides it while the tray icon and CoreHost remain available.
-- With `Hide to tray` disabled, closing the window exits the GUI and shuts down CoreHost.
-- Explicit `Exit` always shuts down both GUI and CoreHost.
-- With autostart enabled on Windows, Task Scheduler starts the elevated CoreHost first and then launches `NativeDNS.exe --background` as the normal desktop user.
-- Configuration changes reload CoreHost routing without stopping transparent DNS interception.
-- The toolbar and tray provide a Restart action to reload CoreHost routing or start CoreHost when it is absent.
-- If a secure upstream cannot be resolved while offline, the GUI shows the error in the live log and retries startup after network and DNS resolution return.
+- On Windows, the GUI acts as a controller for `NativeDNS Service`: closing the window with `Hide to tray` enabled hides it to the tray, and exiting the GUI shuts down only the UI while leaving `NativeDNS Service` running in the background. `File` and the tray menu also expose **Start Service**, **Stop Service**, and **Restart Service**.
+- On Linux, closing with `Hide to tray` disabled or selecting explicit `Exit` shuts down both GUI and CoreHost.
+- With GUI autostart enabled on Windows, HKCU `Run` launches `NativeDNS.exe --background` into the tray at logon, while `NativeDNS Service` starts automatically with Windows.
+- Configuration changes reload active routing without stopping transparent DNS interception.
+- The toolbar and tray provide **Restart** to reload routing (or start the service/CoreHost when stopped).
+- If a secure upstream cannot be resolved while offline, the GUI shows the error in the live log and retries once connectivity returns.
 
-The GUI itself should run as the normal desktop user. Privileged interception is handled by the separate non-Qt CoreHost process.
+The GUI itself runs as the normal desktop user. Privileged interception is handled by `NativeDNS Service` on Windows or the separate non-Qt `NativeDNSCoreHost` process on Linux.
 
 ## Build
 
@@ -124,11 +124,11 @@ Common build commands:
 # Windows: Release standalone build with tests
 .\scripts\windows\build-release.bat standalone tests
 
-# Windows: Release portable ZIP with tests
-.\scripts\windows\build-release.bat portable tests
-
-# Windows: Release installer with tests
+# Windows: Release installer with tests (Prod)
 .\scripts\windows\build-release.bat installer tests
+
+# Windows: Release installer with tests (Dev side-by-side build)
+pwsh -File packaging\build-artifacts.ps1 -Configuration Release -Target installer -DevBuild
 
 # Windows: Build all Release artifacts with tests
 .\scripts\windows\build-release.bat all tests

@@ -97,7 +97,6 @@ if ($AssetsDirectory) {
     }
     $assetCandidates = [ordered]@{
         'windows-x64-executable' = "NativeDNS-$releaseVersion-windows-x64-setup.exe"
-        'windows-x64-portable'   = "NativeDNS-$releaseVersion-windows-x64-portable.zip"
         'linux-x64-appimage'     = "NativeDNS-$releaseVersion-linux-x64.AppImage"
         'linux-x64-portable'     = "NativeDNS-$releaseVersion-linux-x64-portable.tar.gz"
     }

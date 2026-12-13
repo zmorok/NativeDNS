@@ -96,7 +96,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%ROOT%\packaging\deploy
 if errorlevel 1 exit /b %errorlevel%
 
 if not exist "%STAGE%\NativeDNS.exe" (echo ERROR: NativeDNS.exe missing after staging. & exit /b 5)
-if not exist "%STAGE%\app\bin\NativeDNS.CoreHost.exe" (echo ERROR: NativeDNS.CoreHost.exe missing after staging. & exit /b 5)
+if not exist "%STAGE%\bin\NativeDNS.Service.exe" (echo ERROR: bin\NativeDNS.Service.exe missing after staging. & exit /b 5)
 
 echo Standalone ready: %STAGE%
 

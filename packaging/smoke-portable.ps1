@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$PackageDirectory)
+param(
+    [Parameter(Mandatory)][string]$PackageDirectory,
+    [switch]$DevBuild
+)
 $ErrorActionPreference = 'Stop'
 $package = (Resolve-Path -LiteralPath $PackageDirectory).Path
 # Initializes Qt/platform paths without acquiring the GUI singleton, opening
@@ -25,8 +28,11 @@ function Test-Entry([string]$Executable, [string]$Arguments, [string]$Expected) 
         Write-Output $text.Trim()
     } finally { $process.Dispose() }
 }
-Test-Entry 'NativeDNS.exe' '--layout-check --quiet' 'diagnostics=0'
-Test-Entry 'NativeDNS.exe' '--diagnostics --layout-check --quiet' 'diagnostics=1'
-Test-Entry 'NativeDNS.exe' '--core-host --layout-check --quiet' 'driver=.*bin[/\\]drivers'
+$guiExe = if ($DevBuild) { 'NativeDNS-Dev.exe' } else { 'NativeDNS.exe' }
+$serviceExe = if ($DevBuild) { 'bin\NativeDNS-Dev.Service.exe' } else { 'bin\NativeDNS.Service.exe' }
+Test-Entry $guiExe '--layout-check --quiet' 'diagnostics=0'
+Test-Entry $guiExe '--diagnostics --layout-check --quiet' 'diagnostics=1'
+Test-Entry $guiExe '--core-host --layout-check --quiet' 'driver=.*bin[/\\]drivers'
+Test-Entry $serviceExe '--layout-check --quiet' ("root=" + [regex]::Escape($package) + "[\r\n]+driver=.*bin[/\\]drivers")
 Test-Entry 'Updater.exe' '--layout-check --quiet' 'NativeDNS Updater'
-Write-Output 'Portable GUI normal/Debug, CoreHost, and Updater module loading: PASS'
+Write-Output 'Windows GUI normal/Debug, Service launcher, and Updater module loading: PASS'

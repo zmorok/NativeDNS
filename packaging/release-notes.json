@@ -388,5 +388,30 @@
     "category": "interception_corehost",
     "en": "Fixed Linux Clang compilation for SuspendResumeSubscription, guarded a Windows-only distribution test, and hardened pool monitor notifications.",
     "ru": "Исправлена сборка под Linux Clang для SuspendResumeSubscription, проверка Windows-установщика ограничена платформой Windows и усилена синхронизация уведомлений монитора пулов."
+  },
+  "d9a0e59d4fdbdcb6bed1b4243c8e54fcab149e26": {
+    "category": "other",
+    "en": "Stopped background update and service-recovery events from popping the main window over active apps, and added rotating GUI window-show lifecycle diagnostics.",
+    "ru": "Убрано самопроизвольное всплытие окна при фоновой проверке обновлений и восстановлении связи, добавлен журнал причин показа окна."
+  },
+  "df940eca9a8a0d8e9425a8556db0df63862d6f53": {
+    "category": "other",
+    "en": "Added an isolated Dev build flavor (NATIVEDNS_DEV_BUILD) with separate executables, service name, IPC namespace, and config directory.",
+    "ru": "Добавлена изолированная Dev-конфигурация (NATIVEDNS_DEV_BUILD) с отдельными файлами, службой, IPC-каналами и каталогом конфигурации."
+  },
+  "a58cd5072afae98a17554008db40ff1c93d489a1": {
+    "category": "interception_corehost",
+    "en": "Moved Windows configuration to versioned ProgramData files (config-nativedns.<version>.xml) with automatic migration from older configs and 0.4.x LOCALAPPDATA profiles.",
+    "ru": "Конфигурация на Windows перенесена в версионированные файлы ProgramData (config-nativedns.<version>.xml) с автоматической миграцией прежних профилей и конфигов из LOCALAPPDATA."
+  },
+  "31c73e0d5f8ea897d8aed9b6beacc7c1aaf53341": {
+    "category": "interception_corehost",
+    "en": "Added Windows Service execution (NativeDNS Service) with non-UAC local user start/stop ACLs, Session 0 IPC permissions, HKCU tray autostart, and cleanup of legacy Scheduled Tasks.",
+    "ru": "Добавлена системная служба Windows (NativeDNS Service) с правами запуска и остановки без UAC для локального пользователя, IPC между Session 0 и сессией рабочего стола, автозапуском GUI в трее и удалением старых задач планировщика."
+  },
+  "bfde3c99642b2f097c54c69a8d9dedb4c64c24c5": {
+    "category": "other",
+    "en": "Switched the Windows GUI to a service controller model: exiting the GUI keeps NativeDNS Service running, and Windows releases now distribute only the installer (0.4.9 Portable users should download the Windows installer; existing configuration is migrated automatically).",
+    "ru": "Интерфейс Windows переведён на управление службой: выход из GUI оставляет NativeDNS Service работать в фоне, а для Windows теперь выпускается только установщик (пользователям 0.4.9 Portable необходимо скачать установщик Windows; текущая конфигурация перенесётся автоматически)."
   }
 }

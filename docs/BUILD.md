@@ -31,13 +31,21 @@ set QT_ROOT=C:\Qt\6.8.3\msvc2022_64
 ```text
 windows-debug
 windows-release
+windows-dev-debug
+windows-dev-release
 ```
+
+`windows-dev-*` sets `NATIVEDNS_DEV_BUILD=ON`, building an isolated Dev flavor
+(`NativeDNS-Dev.exe`, `bin/NativeDNS-Dev.Service.exe`, `NativeDNSServiceDev`,
+`NativeDNS-Dev` ProgramData/pipe identity) that installs and runs side-by-side
+with production builds.
 
 ### Scripts
 
 ```bat
 scripts\windows\build-debug.bat [standalone|portable|installer|all] [tests|no-tests]
 scripts\windows\build-release.bat [standalone|portable|installer|all] [tests|no-tests]
+pwsh -File packaging\build-artifacts.ps1 -Configuration Release -Target installer [-DevBuild]
 ```
 
 Examples:
@@ -66,14 +74,11 @@ The GUI's **Help > Check for updates** command downloads the `update.json`
 asset from the latest stable GitHub release. It compares numeric version components
 and displays English/Russian release notes with links to the contributing commits.
 Only the notes scroll; the version labels and action buttons remain visible.
-When `update.json` includes matching release `assets` (`windows-x64-portable` or
-`windows-x64-setup`) for the running distribution (`Portable` or `Executable`),
-the dialog offers an **Update** button that downloads the package with progress,
+When `update.json` includes the Windows installer asset (`windows-x64-executable`),
+the dialog offers an **Update** button that downloads the installer with progress,
 speed, and ETA, verifies its size and SHA-256 checksum, and launches a temporary
-copy of `Updater.exe` to stop NativeDNS/CoreHost, apply the update (ZIP swap
-with rollback preserving `logs/` for Portable, or silent Inno Setup upgrade for
-Executable), and restart NativeDNS. **Open release** remains available as a
-manual fallback.
+copy of `Updater.exe` to stop the service/legacy CoreHost, run the silent Inno Setup
+upgrade, and restart the GUI. **Open release** remains available as a manual fallback.
 
 The release tag must be `v` followed by the version in `VERSION`.
 Prepare the manifest after committing the release version and before publishing:
@@ -118,7 +123,7 @@ Debug   /MDd
 Release /MD
 ```
 
-The root `NativeDNS.exe` (and `Updater.exe`) use `/MT` or `/MTd` and link only Windows system libraries. All Qt/Core modules (`bin/NativeDNS.GUI.dll`, `bin/NativeDNS.CoreHost.dll`, `bin/NativeDNS.Cli.dll`, `bin/NativeDNS.Diagnostics.dll`) and their dependencies use the dynamic CRT shown above.
+The root `NativeDNS.exe` (or `NativeDNS-Dev.exe`), `bin/NativeDNS.Service.exe` (or `bin/NativeDNS-Dev.Service.exe`), and `Updater.exe` use `/MT` or `/MTd` and link only Windows system libraries. All Qt/Core modules (`bin/NativeDNS.GUI.dll`, `bin/NativeDNS.CoreHost.dll`, `bin/NativeDNS.Cli.dll`, `bin/NativeDNS.Diagnostics.dll`) and their dependencies use the dynamic CRT shown above.
 
 `packaging/deploy-windows-runtime.ps1` deploys Qt plugins to `bin/plugins` and copies Qt, libsodium, WinDivert and MSVC runtime files to `bin` / `bin/drivers`. The package audit checks that imported Qt, libsodium and MSVC runtime DLLs are bundled in `bin` and that the root executables have no external runtime imports.
 
@@ -205,12 +210,14 @@ For portable/AppImage generation, provide `linuxdeploy` and `linuxdeploy-plugin-
 
 ## Network diagnostics
 
-Windows packages have two root executables:
+Windows packages contain two static-CRT root executables (`NativeDNS.exe` and `Updater.exe`)
+plus the service launcher under `bin/NativeDNS.Service.exe`:
 
-- `NativeDNS.exe` is the unified entry point (GUI by default, `--diagnostics` for forced Debug screen/file capture, `--core-host` for CoreHost, `--cli` for CLI commands, `--collect` for diagnostic archive collection).
+- `NativeDNS.exe` (or `NativeDNS-Dev.exe`) is the desktop entry point (GUI by default, `--background` for tray startup, `--diagnostics` for forced Debug capture, `--cli` for CLI commands, `--collect` for diagnostic archives).
+- `bin/NativeDNS.Service.exe` (or `bin/NativeDNS-Dev.Service.exe`) hosts `NativeDNS.CoreHost.dll` for `NativeDNS Service` (`--service`, `--install-service`, `--uninstall-service`, `--start-service`, `--stop-service`, `--service-status`, `--migrate-config`, `--cleanup-legacy-tasks`).
 - `Updater.exe` is the standalone static Win32 updater launched automatically from **Check for updates**.
 
-Installer (`Executable`) builds create both `NativeDNS` and `NativeDNS (Debug)` (`NativeDNS.exe --diagnostics`) Start Menu shortcuts. Portable builds keep a clean root containing `NativeDNS.exe`, `Updater.exe`, `bin/`, `docs/`, and `logs/`.
+Installer builds create both `NativeDNS` and `NativeDNS (Debug)` (`--diagnostics`) Start Menu shortcuts.
 
 Normal and diagnostic launches share the same GUI lock, activation endpoint and machine-wide CoreHost lock.
 A second launch activates the current instance; a request for a different mode
@@ -236,8 +243,9 @@ the GUI or CoreHost running:
 ```
 
 Optional arguments are `--config FILE`, `--host DOMAIN`, `--offline` and `--quiet`.
-The default configuration is `%LOCALAPPDATA%/NativeDNS/NativeDNS.xml`; the default
-domain comes from its test target, falling back to `example.com` when unavailable.
+The default Windows configuration is `%ProgramData%\NativeDNS\config-nativedns.<version>.xml`
+(with automatic migration from earlier versioned files or `%LOCALAPPDATA%\NativeDNS\NativeDNS.xml`);
+the default domain comes from its test target, falling back to `example.com` when unavailable.
 Collection writes a UTF-8 `service-*.log` and a `diagnostics-*.zip` under `logs/`.
 The archive includes the report and up to three recent `NativeDNS-*.log` files,
 with a total input size limit of 16 MiB. Oversized existing logs are skipped and
@@ -337,10 +345,10 @@ Windows: NativeDNS.exe (plus Updater.exe; runtime modules and DLLs in bin/)
 Linux:   NativeDNS
 ```
 
-Background helper:
+Background helper / service:
 
 ```text
-Windows: NativeDNS.exe --core-host (loads bin/NativeDNS.CoreHost.dll)
+Windows: bin/NativeDNS.Service.exe (hosts NativeDNS Service via bin/NativeDNS.CoreHost.dll)
 Linux:   NativeDNSCoreHost
 ```
 

@@ -8,11 +8,21 @@ Current schema:
 schemaVersion = 1
 ```
 
-The GUI keeps its working configuration in `%LOCALAPPDATA%\NativeDNS\NativeDNS.xml`
-on Windows and the `nativedns` directory under the XDG configuration directory on Linux.
-Use **File > Import Configuration** to apply an XML file from another computer.
-Copying an XML file beside the executable does not import it. The GUI log shows
-the working file path. CoreHost also accepts an explicit `--config` path.
+On Windows, NativeDNS stores its working configuration in a versioned ProgramData
+file:
+
+```text
+Prod: %ProgramData%\NativeDNS\config-nativedns.<version>.xml
+Dev:  %ProgramData%\NativeDNS-Dev\config-nativedns-dev.<version>.xml
+```
+
+When the active version's file does not exist yet, startup/installation migrates
+the highest valid earlier `config-nativedns*.xml` in that directory (or, for Prod,
+falls back to `%LOCALAPPDATA%\NativeDNS\NativeDNS.xml`), leaving the original file
+untouched as a backup. On Linux, the GUI keeps its working configuration under the
+XDG `nativedns` directory. Use **File > Import Configuration** to apply an XML file
+from another computer. Copying an XML file beside the executable does not import it.
+The GUI log shows the working file path. CoreHost/service also accept an explicit `--config` path.
 
 ## Model
 
@@ -90,10 +100,10 @@ CoreHost. Setting `windowsPrepareSystemDns=0` also triggers
 restoration on reload. Actual changes flush the Windows DNS cache independently
 of `clearDnsCache`; application/browser caches require separate handling.
 
-If `NativeDNS.xml` becomes unreadable, `save_config()` preserves `NativeDNS.xml.bak`
+If the configuration file becomes unreadable, `save_config()` preserves `<config>.bak`
 and refuses to overwrite the backup silently. On startup or configuration apply,
-the GUI offers recovery from `NativeDNS.xml.bak` (or reset to defaults), archiving
-the unreadable file to `NativeDNS.xml.corrupt.<id>` without overwriting `.bak`.
+the GUI offers recovery from `<config>.bak` (or reset to defaults), archiving
+the unreadable file to `<config>.corrupt.<id>` without overwriting `.bak`.
 
 Recovery preserves later external edits. A changed encryption property is
 reported as `DNS_PREPARATION_CONFLICT` and its original is retained in the

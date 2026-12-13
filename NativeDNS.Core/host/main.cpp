@@ -128,6 +128,7 @@ int run_core_host(int argc, char** native_argv, bool use_utf8_argv) {
                 service_status = true;
             } else if (arg == "--cleanup-legacy-tasks") {
                 cleanup_legacy_tasks = true;
+            } else if (arg == "--quiet") {
             } else if (arg == "--help") {
                 usage();
                 return 0;

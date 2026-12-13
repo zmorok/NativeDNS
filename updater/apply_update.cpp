@@ -1,5 +1,6 @@
 #include "apply_update.hpp"
 #include "zip_extract.hpp"
+#include <nativedns/build_identity.hpp>
 
 #include <windows.h>
 #include <shellapi.h>
@@ -92,8 +93,45 @@ void move_with_retry(const std::filesystem::path& src,
                              narrow_utf8(src.filename().wstring()) + "): " + ec.message());
 }
 
+std::wstring widen_ascii(const char* value) {
+    if (!value)
+        return {};
+    std::wstring out;
+    for (const char* p = value; *p; ++p)
+        out.push_back(static_cast<wchar_t>(static_cast<unsigned char>(*p)));
+    return out;
+}
+
+void run_hidden_helper(const std::filesystem::path& exe,
+                       const std::wstring& args,
+                       const std::filesystem::path& work_dir,
+                       DWORD wait_ms) {
+    std::wstring cmd = quote_arg(exe.wstring());
+    if (!args.empty()) {
+        cmd.push_back(L' ');
+        cmd += args;
+    }
+    STARTUPINFOW si{sizeof(si)};
+    PROCESS_INFORMATION pi{};
+    if (CreateProcessW(exe.c_str(),
+                       cmd.data(),
+                       nullptr,
+                       nullptr,
+                       FALSE,
+                       CREATE_NO_WINDOW,
+                       nullptr,
+                       work_dir.c_str(),
+                       &si,
+                       &pi)) {
+        WaitForSingleObject(pi.hProcess, wait_ms);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+}
+
 bool is_core_host_lock_free() {
-    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Global\\NativeDNS.CoreHost.Instance.v1");
+    const std::wstring lock_name = L"Global\\" + widen_ascii(nd::build::core_instance_name);
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, lock_name.c_str());
     if (!mutex) {
         if (GetLastError() == ERROR_ACCESS_DENIED)
             return false;
@@ -124,26 +162,17 @@ bool wait_for_process_exit(uint32_t pid, uint32_t timeout_ms) {
 void stop_core_host_gracefully(const std::filesystem::path& install_dir, uint32_t timeout_ms) {
     if (is_core_host_lock_free())
         return;
-    const auto entry = install_dir / L"NativeDNS.exe";
     std::error_code ec;
-    if (std::filesystem::is_regular_file(entry, ec)) {
-        std::wstring cmd = quote_arg(entry.wstring()) + L" --cli core shutdown --quiet";
-        STARTUPINFOW si{sizeof(si)};
-        PROCESS_INFORMATION pi{};
-        if (CreateProcessW(entry.c_str(),
-                           cmd.data(),
-                           nullptr,
-                           nullptr,
-                           FALSE,
-                           CREATE_NO_WINDOW,
-                           nullptr,
-                           install_dir.c_str(),
-                           &si,
-                           &pi)) {
-            WaitForSingleObject(pi.hProcess, 8000);
-            CloseHandle(pi.hThread);
-            CloseHandle(pi.hProcess);
-        }
+    const auto service_exe = install_dir / L"bin" / widen_ascii(nd::build::service_exe_name);
+    if (std::filesystem::is_regular_file(service_exe, ec))
+        run_hidden_helper(service_exe, L"--stop-service --quiet", install_dir, 10000);
+
+    if (!is_core_host_lock_free()) {
+        auto entry = install_dir / widen_ascii(nd::build::gui_exe_name);
+        if (!std::filesystem::is_regular_file(entry, ec))
+            entry = install_dir / L"NativeDNS.exe";
+        if (std::filesystem::is_regular_file(entry, ec))
+            run_hidden_helper(entry, L"--cli core shutdown --quiet", install_dir, 8000);
     }
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
@@ -312,7 +341,7 @@ void run_executable_installer(const std::filesystem::path& setup_exe,
 
 void relaunch_application(const std::filesystem::path& install_dir,
                           const std::wstring& extra_args) {
-    const auto exe = install_dir / L"NativeDNS.exe";
+    const auto exe = install_dir / widen_ascii(nd::build::gui_exe_name);
     std::wstring cmd = quote_arg(exe.wstring());
     if (!extra_args.empty()) {
         cmd.push_back(L' ');

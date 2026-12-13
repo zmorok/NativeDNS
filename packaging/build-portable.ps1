@@ -4,7 +4,8 @@ param(
     [string]$BuildDirectory = 'build/windows/windows-release',
     [string]$OutputDirectory = 'build/package',
     [switch]$SkipBuild,
-    [switch]$SkipArchive
+    [switch]$SkipArchive,
+    [switch]$DevBuild
 )
 $ErrorActionPreference = 'Stop'
 Import-Module Microsoft.PowerShell.Utility -ErrorAction Stop
@@ -35,7 +36,8 @@ Write-Host "NativeDNS version: $version" -ForegroundColor DarkGray
 
 $build = [IO.Path]::GetFullPath((Join-Path $root $BuildDirectory))
 $output = [IO.Path]::GetFullPath((Join-Path $root $OutputDirectory))
-$stage = Join-Path $output "NativeDNS-$version-windows-x64-portable"
+$stageName = if ($DevBuild) { "NativeDNS-$version-dev-windows-x64-portable" } else { "NativeDNS-$version-windows-x64-portable" }
+$stage = Join-Path $output $stageName
 $outputPrefix = $output.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
 if (-not $stage.StartsWith($outputPrefix,[StringComparison]::OrdinalIgnoreCase)) { throw 'Refusing to clean a staging path outside the package output directory' }
 if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
@@ -48,10 +50,13 @@ if (-not $SkipBuild) {
 cmake --install $build --config $Configuration --component Runtime --prefix $stage
 if ($LASTEXITCODE -ne 0) { throw 'NativeDNS install failed' }
 
-& (Join-Path $PSScriptRoot 'deploy-windows-runtime.ps1') -PackageDirectory $stage -Configuration $Configuration
-[IO.File]::WriteAllText((Join-Path $stage 'bin/distribution'),"portable`n",[Text.UTF8Encoding]::new($false))
+& (Join-Path $PSScriptRoot 'deploy-windows-runtime.ps1') -PackageDirectory $stage -Configuration $Configuration -DevBuild:$DevBuild
+$distributionKind = if ($SkipArchive) { "executable`n" } else { "portable`n" }
+[IO.File]::WriteAllText((Join-Path $stage 'bin/distribution'),$distributionKind,[Text.UTF8Encoding]::new($false))
+$guiExe = if ($DevBuild) { 'NativeDNS-Dev.exe' } else { 'NativeDNS.exe' }
+$serviceExe = if ($DevBuild) { 'bin/NativeDNS-Dev.Service.exe' } else { 'bin/NativeDNS.Service.exe' }
 $required = @(
-    'NativeDNS.exe','Updater.exe','bin/NativeDNS.GUI.dll','bin/NativeDNS.CoreHost.dll','bin/NativeDNS.Cli.dll',
+    $guiExe,'Updater.exe',$serviceExe,'bin/NativeDNS.GUI.dll','bin/NativeDNS.CoreHost.dll','bin/NativeDNS.Cli.dll',
     'bin/NativeDNS.Diagnostics.dll','bin/qt.conf','bin/distribution','bin/drivers/WinDivert.dll',
     'bin/drivers/WinDivert64.sys','docs/README.md','docs/licenses/THIRD_PARTY_NOTICES.md',
     'docs/licenses/WinDivert.txt','docs/licenses/curl.txt','docs/licenses/libsodium.txt',
